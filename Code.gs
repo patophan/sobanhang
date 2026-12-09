@@ -86,7 +86,7 @@ function setup() {
       ['Mã PIN', pin, 'Mã cả nhà nhập khi mở app lần đầu. Đổi được, nên dài 6 số trở lên.'],
       ['Người dùng', 'Bố, Mẹ, Anh', 'Tên những người ghi sổ, cách nhau bằng dấu phẩy.'],
       ['Tên xưởng', 'Xưởng chun & túi bóng', 'Hiện ở đầu app và trong bảng kê gửi khách.'],
-      ['Mô hình AI', 'gemini-flash-latest', 'Tên mô hình Gemini. Để nguyên nếu không rõ.']
+      ['Mô hình AI', 'gemini-2.5-flash', 'Tên mô hình Gemini. Để nguyên nếu không rõ.']
     ]);
   }
   if (getSettings_()['Mô hình AI dự phòng'] === undefined) {
@@ -251,7 +251,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v6') return;
+  if (cache.get('schema') === 'v7') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -269,6 +269,11 @@ function ensureSchema_() {
     if (LIST_RENAME[t]) kh.getRange(i + 2, KH.LOAI + 1).setValue(LIST_RENAME[t]);
   });
   collapseBags_();
+  // Mô hình AI: gemini-flash-latest hay bị quá tải → dùng gemini-2.5-flash, dự phòng flash-lite
+  const st = getSettings_();
+  if (String(st['Mô hình AI'] || '').trim() === 'gemini-flash-latest') setSetting_('Mô hình AI', 'gemini-2.5-flash');
+  if (st['Mô hình AI dự phòng'] === undefined) setSetting_('Mô hình AI dự phòng', 'gemini-flash-lite-latest', 'Dùng khi mô hình chính quá tải. Để nguyên nếu không rõ.');
+  MEMO_ = {};
   dongBoBangGia();
   if (isNewBgc) {
     const b = ss.getSheetByName(SHEET.BGC);
@@ -278,7 +283,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v6', 21600);
+  cache.put('schema', 'v7', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -1182,22 +1187,28 @@ function geminiCall_(parts, wantJson) {
   const key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
   if (!key) throw new Error('Chưa nhập khóa API Gemini (trên Sheet: menu Sổ bán hàng → Nhập khóa API Gemini).');
   const st = getSettings_();
-  const main = String(st['Mô hình AI'] || 'gemini-flash-latest').trim();
+  const main = String(st['Mô hình AI'] || 'gemini-2.5-flash').trim();
   const backup = String(st['Mô hình AI dự phòng'] || 'gemini-flash-lite-latest').trim();
-  const models = [main, main, backup, backup].filter(function (m) { return m; });
+  const cache = CacheService.getScriptCache();
+  // Mô hình nào vừa bị quá tải thì né 10 phút, đi thẳng sang mô hình kia
+  let models = [main, backup, main, backup].filter(function (m) { return m; });
+  const mainDown = !!cache.get('down:' + main), backDown = !!cache.get('down:' + backup);
+  if (mainDown && !backDown) models = [backup, backup, main];
+  if (backDown && !mainDown) models = [main, main, backup];
   let lastErr = '';
   for (let i = 0; i < models.length; i++) {
-    if (i > 0) Utilities.sleep(i === 1 ? 800 : 400);
+    if (i >= 2) Utilities.sleep(700);
     const r = geminiOnce_(models[i], key, parts, wantJson);
-    if (r.ok) return r.text;
+    if (r.ok) { if (cache.get('down:' + models[i])) cache.remove('down:' + models[i]); return r.text; }
     lastErr = r.error;
+    if (r.busy) { try { cache.put('down:' + models[i], '1', 600); } catch (e) { } }
     if (!r.retry) break;                 // lỗi không phải do quá tải → không thử lại
   }
   throw new Error(lastErr);
 }
 
 /** Các kiểu cấu hình thử lần lượt: ít suy nghĩ nhất trước (nhanh nhất). Kiểu nào chạy được thì nhớ cho lần sau. */
-const AI_CFGS_ = ['minimal', 'low', 'budget0', 'json', 'none'];
+const AI_CFGS_ = ['budget0', 'low', 'json', 'none'];
 function aiConfig_(cfg, wantJson) {
   const gc = {};
   if (wantJson && cfg !== 'none') gc.responseMimeType = 'application/json';
@@ -1227,7 +1238,7 @@ function geminiOnce_(model, key, parts, wantJson) {
       if (res.getResponseCode() !== 400) break;      // 400 = mô hình không nhận cấu hình này → thử kiểu sau
     }
   } catch (e) {
-    return { ok: false, retry: true, error: 'Không gọi được AI: ' + e.message };
+    return { ok: false, retry: true, busy: true, error: 'Không gọi được AI: ' + e.message };
   }
   const code = res.getResponseCode();
   const txt = res.getContentText();
@@ -1240,7 +1251,7 @@ function geminiOnce_(model, key, parts, wantJson) {
     if (code === 503 || code === 500 || code === 504) msg = 'Máy chủ AI của Google đang quá tải, đã thử lại mà chưa được. Đợi một lát rồi bấm "Cho AI nghe lại".';
     if (code === 429) msg = 'Đã dùng hết lượt AI cho phép (hạn mức). ' + String(m).slice(0, 200);
     if (code === 404) msg = 'Không tìm thấy mô hình "' + model + '". Sửa ô "Mô hình AI" trong trang CaiDat.';
-    return { ok: false, retry: code >= 500 || code === 429 || code === 404, error: msg };
+    return { ok: false, retry: code >= 500 || code === 429 || code === 404, busy: code >= 500 || code === 429, error: msg };
   }
   const j = JSON.parse(txt);
   const cand = j.candidates && j.candidates[0];
@@ -1636,4 +1647,24 @@ function extOf_(mime) {
   return ({ 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/ogg': 'ogg',
             'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
             'image/heic': 'heic' })[mime] || 'bin';
+}
+
+/** Chẩn đoán tốc độ AI – chạy từ trình soạn code (chọn hàm chanDoanAI → Chạy), xem kết quả ở Nhật ký thực thi. */
+function chanDoanAI() {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
+  const st = getSettings_();
+  const tests = [[String(st['Mô hình AI'] || 'gemini-2.5-flash'), { thinkingConfig: { thinkingBudget: 0 } }],
+                 [String(st['Mô hình AI dự phòng'] || 'gemini-flash-lite-latest'), {}],
+                 ['gemini-flash-latest', {}]];
+  tests.forEach(function (t) {
+    const s = Date.now();
+    const body = { contents: [{ role: 'user', parts: [{ text: 'Trả về JSON {"ok":true}' }] }], generationConfig: Object.assign({ responseMimeType: 'application/json' }, t[1]) };
+    let code = 'x', msg = '';
+    try {
+      const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + t[0] + ':generateContent',
+        { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body) });
+      code = r.getResponseCode(); msg = r.getContentText().slice(0, 160).replace(/\s+/g, ' ');
+    } catch (e) { msg = e.message; }
+    Logger.log(t[0] + ' ' + JSON.stringify(t[1]) + ' => ' + code + ' trong ' + (Date.now() - s) + 'ms ' + (code === 200 ? '' : msg));
+  });
 }
