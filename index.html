@@ -162,7 +162,7 @@
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--green-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
   .gtabs { display: flex; gap: 4px; background: #e9ebe6; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
-  .gtabs button { flex: 1; border: 0; background: none; border-radius: 9px; padding: 8px 2px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+  .gtabs button { flex: 1 1 auto; white-space: nowrap; border: 0; background: none; border-radius: 9px; padding: 8px 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
   .gtabs button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
   table.gt { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
   table.gt th { font-size: 11.5px; color: var(--muted); font-weight: 700; padding: 6px 2px; text-align: center; border-bottom: 1.5px solid var(--line); }
@@ -1161,7 +1161,7 @@ function renderCustomer(c) {
 /* =========================================================
    TAB GIÁ: Bảng giá · Tăng/giảm · Khách hàng · Lịch sử
    ========================================================= */
-const G = { tab: 'bang', edits: {}, editList: false, sel: new Set(), amt: 0, sign: 1, lists: null, inclOv: true, q: '' };
+const G = { tab: 'bang', edits: {}, editList: false, sel: new Set(), amt: 0, sign: 1, lists: null, inclOv: true, q: '', rc: '', redits: {} };
 const shortL = t => String(t).replace(/^Giá\s*/i, '').replace(/^sỉ/i, 'Sỉ').replace(/^lẻ/i, 'Lẻ');
 
 function renderGia() {
@@ -1169,17 +1169,19 @@ function renderGia() {
   if (!S.data) { $('#giaBody').innerHTML = '<div class="loading"><span class="spin"></span></div>'; return; }
   const L = lists();
   if (!G.lists) G.lists = new Set(L);
-  const tabs = [['bang', 'Bảng giá'], ['dieu', 'Tăng / giảm'], ['khach', 'Khách hàng'], ['ls', 'Lịch sử']];
+  const tabs = [['bang', 'Bảng giá'], ['dieu', 'Tăng giảm'], ['rieng', 'Giá riêng'], ['khach', 'Khách'], ['ls', 'Lịch sử']];
   let h = `<div class="gtabs">${tabs.map(([k, t]) => `<button data-gt="${k}" class="${G.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   if (G.tab === 'bang') h += giaBang(L);
   if (G.tab === 'dieu') h += giaDieu(L);
   if (G.tab === 'khach') h += giaKhach(L);
+  if (G.tab === 'rieng') h += giaRieng(L);
   if (G.tab === 'ls') h += `<div class="card"><h4>Lịch sử đổi giá</h4><div class="loglist" id="plog"><div class="loading"><span class="spin"></span></div></div></div>`;
   $('#giaBody').innerHTML = h;
   $$('[data-gt]').forEach(b => b.onclick = () => { G.tab = b.dataset.gt; renderGia(); window.scrollTo(0, 0); });
   if (G.tab === 'bang') bindBang();
   if (G.tab === 'dieu') bindDieu();
   if (G.tab === 'khach') bindKhach();
+  if (G.tab === 'rieng') bindRieng();
   if (G.tab === 'ls') loadLog();
   requestAnimationFrame(() => window.scrollTo(0, y));
 }
@@ -1332,6 +1334,84 @@ function bindDieu() {
   };
 }
 
+/* ---- Giá riêng: chọn 1 nhà → so giá chung với giá riêng ---- */
+function giaRieng(L) {
+  const cs = S.data.customers || [];
+  const ov = S.data.overrides || {};
+  const withOv = cs.filter(c => Object.keys(ov[c.name] || {}).length);
+  if (!G.rc && withOv.length) G.rc = withOv[0].name;
+  let h = `<div class="card" style="padding:10px">
+    <label class="f" style="margin-top:0">Chọn nhà</label>
+    <select class="in" id="rcSel" style="font-size:15px;padding:9px 30px 9px 10px"><option value="">— chọn khách —</option>
+      ${cs.map(c => { const n = Object.keys(ov[c.name] || {}).length; return `<option value="${esc(c.name)}"${c.name === G.rc ? ' selected' : ''}>${esc(c.name)}${n ? ' ★ ' + n + ' giá riêng' : ''}</option>`; }).join('')}</select>
+    ${withOv.length ? `<div class="mini" style="margin-top:8px">Nhà đang có giá riêng:</div><div class="chipsel" style="margin-top:4px">${withOv.map(c => `<button data-rc="${esc(c.name)}" class="${c.name === G.rc ? 'on' : ''}">${esc(c.name)} (${Object.keys(ov[c.name]).length})</button>`).join('')}</div>` : '<div class="mini" style="margin-top:8px">Chưa nhà nào có giá riêng.</div>'}
+  </div>`;
+  if (!G.rc) return h + `<div class="card mini" style="text-align:center">Chọn một nhà để xem và đặt giá riêng.</div>`;
+  const c = custObj(G.rc) || { name: G.rc, type: '' };
+  const type = L.includes(c.type) ? c.type : (L[0] || '');
+  const mine = ov[G.rc] || {};
+  const groups = productGroups();
+  const n = Object.keys(G.redits).length;
+  h += `<div class="card" style="padding:10px 8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:0 4px 6px"><b style="font-size:15px">${esc(G.rc)}</b>
+      <span class="mini">Đang theo: <b>${esc(type)}</b>${L.includes(c.type) ? '' : ' (chưa chọn)'}</span></div>
+    <div class="mini" style="padding:0 4px 6px">Gõ giá vào cột <b>Giá riêng</b> nếu nhà này được giá khác. Để trống = dùng giá chung.</div>
+    <table class="gt"><tr><th>Mặt hàng</th><th>Giá chung</th><th>Giá riêng</th><th style="width:22%">Chênh</th></tr>`;
+  Object.keys(groups).forEach(g => {
+    h += `<tr class="g"><td colspan="4">${esc(g)}</td></tr>`;
+    groups[g].forEach(p => {
+      const base = listPrice(type, p.name);
+      const val = p.name in G.redits ? G.redits[p.name] : (mine[p.name] || 0);
+      const diff = val && base ? val - base : 0;
+      h += `<tr><td class="nm">${esc(p.name)}</td><td style="text-align:right;color:var(--muted);padding-right:6px">${base ? fmtNum(base) : '–'}</td>
+        <td><input class="pi${p.name in G.redits ? ' ch' : ''}" data-rp="${esc(p.name)}" inputmode="numeric" value="${moneyIn(val)}" placeholder="–"></td>
+        <td style="text-align:right;font-weight:700;font-size:12.5px;color:${diff < 0 ? 'var(--green-d)' : diff > 0 ? 'var(--red)' : 'var(--muted)'}" data-df="${esc(p.name)}">${diff ? (diff > 0 ? '+' : '−') + fmtNum(Math.abs(diff)) : ''}</td></tr>`;
+    });
+  });
+  h += `</table>${Object.keys(mine).length ? `<button class="btn ghost" id="rcClear" style="font-size:13.5px;color:var(--red)">Bỏ hết giá riêng của nhà này</button>` : ''}</div>`;
+  if (n) h += `<button class="selbar" id="saveRP">💾 Lưu ${n} giá riêng</button>`;
+  return h;
+}
+
+function bindRieng() {
+  const pick = name => { if (Object.keys(G.redits).length) toast('Đã bỏ các giá chưa lưu của ' + G.rc + '.'); G.rc = name; G.redits = {}; renderGia(); };
+  $('#rcSel').onchange = e => pick(e.target.value);
+  $$('[data-rc]').forEach(b => b.onclick = () => pick(b.dataset.rc));
+  const c = custObj(G.rc) || {}; const type = lists().includes(c.type) ? c.type : (lists()[0] || '');
+  const mine = (S.data.overrides || {})[G.rc] || {};
+  $$('[data-rp]').forEach(el => {
+    el.onfocus = () => el.select();
+    el.oninput = () => {
+      const p = el.dataset.rp, v = parseMoney(el.value), base = listPrice(type, p);
+      if (v === (mine[p] || 0)) delete G.redits[p]; else G.redits[p] = v;
+      el.classList.toggle('ch', p in G.redits);
+      const d = v && base ? v - base : 0, cell = $(`[data-df="${CSS.escape(p)}"]`);
+      if (cell) { cell.textContent = d ? (d > 0 ? '+' : '−') + fmtNum(Math.abs(d)) : ''; cell.style.color = d < 0 ? 'var(--green-d)' : d > 0 ? 'var(--red)' : 'var(--muted)'; }
+      const n = Object.keys(G.redits).length;
+      let bar = $('#saveRP');
+      if (n && !bar) { bar = document.createElement('button'); bar.className = 'selbar'; bar.id = 'saveRP'; $('#giaBody').appendChild(bar); bar.onclick = saveRP; }
+      if (bar) { if (n) bar.textContent = `💾 Lưu ${n} giá riêng`; else bar.remove(); }
+    };
+    el.onblur = () => { el.value = moneyIn(parseMoney(el.value)); };
+  });
+  const sb = $('#saveRP'); if (sb) sb.onclick = saveRP;
+  const cl = $('#rcClear');
+  if (cl) cl.onclick = async () => {
+    const ok = await confirmBox('Bỏ hết giá riêng của ' + G.rc + '?', 'Nhà này sẽ quay về dùng giá chung (' + type + ') cho mọi mặt hàng.', 'Bỏ giá riêng', true);
+    if (!ok) return;
+    const prices = {}; Object.keys(mine).forEach(p => prices[p] = 0);
+    try { await api('setPrices', { customer: G.rc, prices, user: S.user }); G.redits = {}; await loadInit(); toast('Đã bỏ giá riêng của ' + G.rc + '.'); renderGia(); } catch (e) { toast(e.message); }
+  };
+}
+
+async function saveRP() {
+  const prices = {};
+  Object.keys(G.redits).forEach(p => prices[p] = G.redits[p] || 0);   // 0 = bỏ giá riêng
+  const bar = $('#saveRP'); if (bar) { bar.disabled = true; bar.textContent = 'Đang lưu…'; }
+  try { await api('setPrices', { customer: G.rc, prices, user: S.user }); G.redits = {}; await loadInit(); toast('Đã lưu giá riêng cho ' + G.rc + '.'); renderGia(); }
+  catch (e) { toast(e.message); if (bar) { bar.disabled = false; bar.textContent = '💾 Thử lưu lại'; } }
+}
+
 /* ---- Khách hàng & loại giá ---- */
 function giaKhach(L) {
   const cs = S.data.customers || [];
@@ -1341,7 +1421,7 @@ function giaKhach(L) {
     <table class="gt" style="margin-top:8px"><tr><th>Khách (${cs.length})</th><th style="width:44%">Loại giá</th></tr>
     ${cs.filter(c => !q || norm(c.name).includes(q)).map(c => `<tr><td class="nm">${esc(c.name)}</td><td><select class="in" style="padding:6px 24px 6px 8px;font-size:14px" data-ct="${esc(c.name)}">
       ${L.includes(c.type) ? '' : '<option value="">— chọn —</option>'}${L.map(t => `<option${t === c.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table>
-    <div class="mini" style="margin-top:8px">Muốn đặt giá riêng cho một nhà: vào <b>Sổ nợ</b> → bấm vào nhà đó.</div></div>`;
+    <div class="mini" style="margin-top:8px">Muốn đặt giá riêng cho một nhà: mở mục <b>Giá riêng</b> ở trên.</div></div>`;
 }
 
 function bindKhach() {

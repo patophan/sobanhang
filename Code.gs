@@ -251,7 +251,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v5') return;
+  if (cache.get('schema') === 'v6') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -278,7 +278,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v5', 21600);
+  cache.put('schema', 'v6', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -292,15 +292,8 @@ function dongBoBangGia() {
     importTypedProducts_(bgc);
     rebuildBGC_(bgc);
   }
-  const names = readProducts_().map(function (p) { return p.name; });
   const gr = ss.getSheetByName(SHEET.GR);
-  if (gr) {
-    const lastCol = Math.max(1, gr.getLastColumn());
-    const header = gr.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
-    const missing = names.filter(function (n) { return header.indexOf(n) < 0; });
-    if (missing.length) gr.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold').setBackground('#e8f0fe');
-    gr.setFrozenRows(1); gr.setFrozenColumns(1);
-  }
+  if (gr) rebuildGR_(gr);
   try {
     const lists = readListPrices_().lists;
     if (lists.length) {
@@ -504,6 +497,63 @@ function rebuildBGC_(bgc) {
   bgc.setColumnWidth(1, 180);
 }
 
+/** Dựng lại GiaRieng: mỗi nhà 1 dòng (đủ mọi khách), cột Loại giá, rồi các mặt hàng đang bán (túi trước, chun sau).
+ *  Giữ giá riêng đã có; giá ở cột cỡ túi cũ (vd "Túi kính 30x42") chuyển sang "Túi kính" nếu ô đó còn trống. */
+function rebuildGR_(gr) {
+  const prods = readProducts_();
+  const names = prods.map(function (p) { return p.name; });
+  const custs = readCustomers_();
+  const nr = Math.max(1, gr.getLastRow()), nc = Math.max(1, gr.getLastColumn());
+  const v = gr.getRange(1, 1, nr, nc).getValues();
+  const oh = v[0].map(function (h) { return String(h).trim(); });
+  const old = {}, order = [];
+  for (let i = 1; i < v.length; i++) {
+    const c = String(v[i][0]).trim();
+    if (!c) continue;
+    if (!old[c]) { old[c] = {}; order.push(c); }
+    for (let j = 1; j < oh.length; j++) {
+      const price = num_(v[i][j]);
+      if (!oh[j] || oh[j] === 'Loại giá' || !(price > 0)) continue;
+      let key = oh[j];
+      if (names.indexOf(key) < 0) {           // cột cũ không còn bán → gộp về mặt hàng chung tên
+        const p = prods.filter(function (x) { return key.toLowerCase().indexOf(x.name.toLowerCase() + ' ') === 0; })[0];
+        if (!p) continue;
+        key = p.name;
+      }
+      if (!old[c][key]) old[c][key] = price;
+    }
+  }
+  const rowsNames = custs.map(function (c) { return c.name; });
+  order.forEach(function (c) { if (rowsNames.indexOf(c) < 0) rowsNames.push(c); });
+  const typeOf = {}; custs.forEach(function (c) { typeOf[c.name] = c.type; });
+  const head = ['Khách  \\  Giá riêng/kg', 'Loại giá'].concat(names);
+  const out = [head].concat(rowsNames.map(function (c) {
+    return [c, typeOf[c] || ''].concat(names.map(function (n) { return old[c] && old[c][n] ? old[c][n] : ''; }));
+  }));
+  gr.clear();
+  gr.getRange(1, 1, out.length, head.length).setValues(out);
+  gr.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#e8f0fe');
+  let col = 3;
+  const groupsSeen = [];
+  prods.forEach(function (p) {
+    if (groupsSeen.indexOf(p.group) < 0) groupsSeen.push(p.group);
+    const color = ['#cfe2f3', '#d9ead3', '#fce5cd', '#ead1dc'][groupsSeen.indexOf(p.group) % 4];
+    gr.getRange(1, col).setBackground(color);
+    col++;
+  });
+  if (out.length > 1) {
+    gr.getRange(2, 2, out.length - 1, 1).setBackground('#f3f3f3').setFontColor('#666666');
+    if (names.length) gr.getRange(2, 3, out.length - 1, names.length).setNumberFormat('#,##0');
+  }
+  gr.setFrozenRows(1); gr.setFrozenColumns(2);
+  gr.setColumnWidth(1, 160); gr.setColumnWidth(2, 80);
+  try {
+    const lists = readListPrices_().lists;
+    if (lists.length && out.length > 1) gr.getRange(2, 2, out.length - 1, 1).setDataValidation(
+      SpreadsheetApp.newDataValidation().requireValueInList(lists, true).setAllowInvalid(true).build());
+  } catch (e) { }
+}
+
 /** Thêm mặt hàng mới từ app (nút ＋). */
 function addProduct_(p) {
   const group = String(p.group || '').trim();
@@ -588,6 +638,13 @@ function onEdit(e) {
   try {
     if (!e || !e.range) return;
     const sh = e.range.getSheet();
+    // Sửa "Loại giá" ở trang GiaRieng → cập nhật luôn KhachHang
+    if (sh.getName() === SHEET.GR && e.range.getColumn() === 2 && e.range.getRow() > 1) {
+      const name = String(sh.getRange(e.range.getRow(), 1).getValue()).trim();
+      const kd = rows_(SHEET.KH);
+      for (let i = 0; i < kd.length; i++) if (String(kd[i][KH.TEN]).trim() === name) { sheet_(SHEET.KH).getRange(i + 2, KH.LOAI + 1).setValue(e.value || ''); break; }
+      return;
+    }
     if (sh.getName() !== SHEET.BGC || e.range.getColumn() !== 1 || e.range.getRow() < 2) return;
     const v = String(e.value || '').trim();
     if (!v || v.indexOf(GROUP_MARK.trim()) === 0 || v.indexOf(ADD_MARK) === 0) return;
@@ -739,7 +796,7 @@ function readOverrides_() {
     if (!c) continue;
     for (let j = 1; j < head.length; j++) {
       const price = num_(v[i][j]);
-      if (head[j] && price > 0) { out[c] = out[c] || {}; out[c][head[j]] = price; }
+      if (head[j] && head[j] !== 'Loại giá' && price > 0) { out[c] = out[c] || {}; out[c][head[j]] = price; }
     }
   }
   return out;
@@ -896,6 +953,13 @@ function priceLog_(limit) {
 }
 
 /** Thêm khách mới hoặc sửa SĐT/địa chỉ/loại giá của khách cũ. */
+function syncGrType_(name, type) {
+  const gr = sheet_(SHEET.GR);
+  if (!gr || gr.getLastRow() < 2 || String(gr.getRange(1, 2).getValue()).trim() !== 'Loại giá') return;
+  const col = gr.getRange(2, 1, gr.getLastRow() - 1, 1).getValues();
+  for (let i = 0; i < col.length; i++) if (String(col[i][0]).trim() === name) { gr.getRange(i + 2, 2).setValue(type); return; }
+}
+
 function setCustomer_(p) {
   const name = String(p.name || '').trim();
   if (!name) throw new Error('Thiếu tên khách.');
@@ -906,7 +970,7 @@ function setCustomer_(p) {
       if (p.isNew) throw new Error('Đã có khách tên "' + name + '".');
       if (p.phone !== undefined) sh.getRange(i + 2, KH.SDT + 1).setValue(p.phone);
       if (p.address !== undefined) sh.getRange(i + 2, KH.DC + 1).setValue(p.address);
-      if (p.type !== undefined) sh.getRange(i + 2, KH.LOAI + 1).setValue(p.type);
+      if (p.type !== undefined) { sh.getRange(i + 2, KH.LOAI + 1).setValue(p.type); syncGrType_(name, p.type); }
       return { ok: true };
     }
   }
