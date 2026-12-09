@@ -11,14 +11,16 @@
 const TZ = 'Asia/Ho_Chi_Minh';
 
 const SHEET = {
-  SP: 'SanPham', KH: 'KhachHang', BG: 'BangGia', DH: 'DonHang',
+  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', DH: 'DonHang',
   CT: 'ChiTiet', TN: 'ThuNo', CN: 'CongNo', NG: 'TheoNgay', CD: 'CaiDat'
 };
 
 const HEADERS = {
   SanPham:   ['Tên mặt hàng', 'Nhóm', 'Cỡ', 'Đơn vị', 'Kg chuẩn / đơn vị', 'Cách gọi khác (cho AI hiểu)', 'Đang bán'],
-  KhachHang: ['Tên khách', 'SĐT', 'Địa chỉ', 'Nợ đầu kỳ', 'Ghi chú'],
-  BangGia:   ['Khách  \\  Giá/kg'],
+  KhachHang: ['Tên khách', 'SĐT', 'Địa chỉ', 'Nợ đầu kỳ', 'Ghi chú', 'Loại giá'],
+  BangGiaChung: ['Mặt hàng', 'Giá sỉ', 'Giá lẻ'],
+  GiaRieng:  ['Khách  \\  Giá riêng/kg'],
+  LichSuGia: ['Thời gian', 'Người', 'Kiểu', 'Mặt hàng', 'Áp cho', 'Giá cũ', 'Giá mới'],
   DonHang:   ['Mã đơn', 'Ngày', 'Khách', 'Người ghi', 'Chi tiết', 'Tổng kg', 'Tổng tiền', 'Trả ngay', 'Ghi nợ', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
   ChiTiet:   ['Mã đơn', 'Ngày', 'Khách', 'Mặt hàng', 'Số lượng', 'Đơn vị', 'Kg', 'Giá/kg', 'Thành tiền', 'Kg từng bao', 'Trạng thái'],
   ThuNo:     ['Mã phiếu', 'Ngày', 'Khách', 'Số tiền', 'Người ghi', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
@@ -29,7 +31,7 @@ const HEADERS = {
 const DH = { ID: 0, NGAY: 1, KHACH: 2, NGUOI: 3, CHITIET: 4, KG: 5, TIEN: 6, TRA: 7, NO: 8, TT: 9, AUDIO: 10, ANH: 11, LOI: 12, GHICHU: 13, TAO: 14, FILES: 15 };
 const CT = { ID: 0, NGAY: 1, KHACH: 2, MH: 3, SL: 4, DV: 5, KG: 6, GIA: 7, TIEN: 8, KGBAO: 9, TT: 10 };
 const TN = { ID: 0, NGAY: 1, KHACH: 2, TIEN: 3, NGUOI: 4, TT: 5, AUDIO: 6, ANH: 7, LOI: 8, GHICHU: 9, TAO: 10, FILES: 11 };
-const KH = { TEN: 0, SDT: 1, DC: 2, NO: 3, GC: 4 };
+const KH = { TEN: 0, SDT: 1, DC: 2, NO: 3, GC: 4, LOAI: 5 };
 const SP = { TEN: 0, NHOM: 1, CO: 2, DV: 3, KG: 4, ALIAS: 5, BAN: 6 };
 
 const OK = 'OK';
@@ -43,7 +45,7 @@ function onOpen() {
     .addItem('2. Nhập khóa API Gemini', 'nhapKhoaAPI')
     .addItem('3. Kiểm tra kết nối AI', 'kiemTraAI')
     .addSeparator()
-    .addItem('Cập nhật cột bảng giá theo mặt hàng', 'dongBoBangGia')
+    .addItem('Cập nhật bảng giá theo danh sách mặt hàng', 'dongBoBangGia')
     .addItem('Sửa link ghi âm/ảnh và công thức công nợ', 'suaLoiSheet')
     .addToUi();
 }
@@ -51,6 +53,7 @@ function onOpen() {
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetTimeZone(TZ);
+  migrateOld_(ss);
   Object.keys(HEADERS).forEach(function (name) { ensureSheet_(ss, name, HEADERS[name]); });
 
   // Mặt hàng mẫu
@@ -94,7 +97,8 @@ function setup() {
   const folder = rootFolder_();
   setSetting_('Thư mục ghi âm & ảnh', folder.getUrl(), 'Ghi âm và ảnh của từng đơn được cất ở đây, chia theo tháng/ngày.');
 
-  dongBoBangGia();
+  CacheService.getScriptCache().remove('schema');
+  ensureSchema_();
   formatSheets_(ss);
   buildFormulaSheets_(ss);
 
@@ -144,7 +148,11 @@ function formatSheets_(ss) {
   const kh = ss.getSheetByName(SHEET.KH);
   kh.getRange('D2:D').setNumberFormat(money);
   kh.setColumnWidth(1, 180); kh.setColumnWidth(3, 220);
-  ss.getSheetByName(SHEET.BG).getRange('B2:ZZ').setNumberFormat(money);
+  ss.getSheetByName(SHEET.GR).getRange('B2:ZZ').setNumberFormat(money);
+  ss.getSheetByName(SHEET.BGC).getRange('B2:Z').setNumberFormat(money);
+  ss.getSheetByName(SHEET.BGC).setColumnWidth(1, 180);
+  ss.getSheetByName(SHEET.LS).getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
+  ss.getSheetByName(SHEET.LS).getRange('F2:G').setNumberFormat(money);
 }
 
 function buildFormulaSheets_(ss) {
@@ -229,25 +237,71 @@ function relink_(sh, row, audioCol, photoCol, files) {
   setLink_(sh, row, photoCol, pUrl, 'Ảnh (' + files.photos.length + ')');
 }
 
-/** Thêm cột vào BangGia cho mọi mặt hàng đang bán, và hàng cho mọi khách. */
+/** Đổi trang BangGia cũ thành GiaRieng (giá riêng từng nhà). */
+function migrateOld_(ss) {
+  const old = ss.getSheetByName('BangGia');
+  if (old && !ss.getSheetByName(SHEET.GR)) {
+    old.setName(SHEET.GR);
+    old.getRange(1, 1).setValue(HEADERS.GiaRieng[0]);
+  }
+}
+
+/** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
+function ensureSchema_() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('schema') === 'v2') return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  migrateOld_(ss);
+  ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
+  const isNewBgc = !ss.getSheetByName(SHEET.BGC);
+  ensureSheet_(ss, SHEET.BGC, HEADERS.BangGiaChung);
+  ensureSheet_(ss, SHEET.LS, HEADERS.LichSuGia);
+  const kh = ss.getSheetByName(SHEET.KH);
+  if (String(kh.getRange(1, KH.LOAI + 1).getValue()).trim() === '') {
+    kh.getRange(1, KH.LOAI + 1).setValue('Loại giá').setFontWeight('bold').setBackground('#e8f0fe');
+  }
+  dongBoBangGia();
+  if (isNewBgc) {
+    const b = ss.getSheetByName(SHEET.BGC);
+    b.getRange('B2:Z').setNumberFormat('#,##0');
+    b.setColumnWidth(1, 180);
+    const l = ss.getSheetByName(SHEET.LS);
+    l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
+    l.getRange('F2:G').setNumberFormat('#,##0');
+  }
+  cache.put('schema', 'v2', 21600);
+}
+
+/** Bảng giá chung có đủ dòng cho mọi mặt hàng; trang giá riêng có đủ cột; ô Loại giá có danh sách chọn. */
 function dongBoBangGia() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const bg = ss.getSheetByName(SHEET.BG);
-  const lastCol = Math.max(1, bg.getLastColumn());
-  const header = bg.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
-  const missing = readProducts_().map(function (p) { return p.name; })
-    .filter(function (n) { return header.indexOf(n) < 0; });
-  if (missing.length) {
-    bg.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold').setBackground('#e8f0fe');
+  const names = readProducts_().map(function (p) { return p.name; });
+
+  const bgc = ss.getSheetByName(SHEET.BGC);
+  if (bgc) {
+    const have = bgc.getLastRow() > 1 ? bgc.getRange(2, 1, bgc.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
+    const miss = names.filter(function (n) { return have.indexOf(n) < 0; });
+    if (miss.length) bgc.getRange(bgc.getLastRow() + 1, 1, miss.length, 1).setValues(miss.map(function (n) { return [n]; }));
+    bgc.setFrozenRows(1); bgc.setFrozenColumns(1);
   }
-  const have = bg.getLastRow() > 1 ? bg.getRange(2, 1, bg.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
-  const custMissing = readCustomers_().map(function (c) { return c.name; })
-    .filter(function (n) { return have.indexOf(n) < 0; });
-  if (custMissing.length) {
-    bg.getRange(bg.getLastRow() + 1, 1, custMissing.length, 1).setValues(custMissing.map(function (n) { return [n]; }));
+
+  const gr = ss.getSheetByName(SHEET.GR);
+  if (gr) {
+    const lastCol = Math.max(1, gr.getLastColumn());
+    const header = gr.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+    const missing = names.filter(function (n) { return header.indexOf(n) < 0; });
+    if (missing.length) gr.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold').setBackground('#e8f0fe');
+    gr.setFrozenRows(1); gr.setFrozenColumns(1);
   }
-  bg.setFrozenRows(1);
-  bg.setFrozenColumns(1);
+
+  // Ô "Loại giá" trong KhachHang: chọn từ danh sách
+  try {
+    const lists = readListPrices_().lists;
+    if (lists.length) {
+      const rule = SpreadsheetApp.newDataValidation().requireValueInList(lists, true).setAllowInvalid(true).build();
+      ss.getSheetByName(SHEET.KH).getRange(2, KH.LOAI + 1, 999, 1).setDataValidation(rule);
+    }
+  } catch (e) { }
 }
 
 function nhapKhoaAPI() {
@@ -292,6 +346,7 @@ function doPost(e) {
 
 function handle_(req) {
   checkPin_(req.pin);
+  ensureSchema_();
   const p = req.payload || {};
   switch (req.action) {
     case 'hello':      return { ok: true, users: splitList_(getSettings_()['Người dùng']), shop: getSettings_()['Tên xưởng'] || '' };
@@ -303,7 +358,11 @@ function handle_(req) {
     case 'day':        return Object.assign({ ok: true }, day_(p.date));
     case 'debts':      return Object.assign({ ok: true }, debts_());
     case 'customer':   return Object.assign({ ok: true }, customer_(p.name));
-    case 'setPrices':  return withLock_(function () { setPrices_(p.customer, p.prices || {}); return { ok: true }; });
+    case 'setPrices':  return withLock_(function () { setOverrides_(p.customer, p.prices || {}, p.user); return { ok: true }; });
+    case 'setListPrices': return withLock_(function () { return { ok: true, changed: setListPrices_(p.changes, p.user) }; });
+    case 'adjustPrices':  return withLock_(function () { return adjustPrices_(p); });
+    case 'priceLog':   return { ok: true, log: priceLog_(p.limit) };
+    case 'setCustomer': return withLock_(function () { return setCustomer_(p); });
     case 'file':       return Object.assign({ ok: true }, file_(p.id));
     default: throw new Error('Không rõ yêu cầu: ' + req.action);
   }
@@ -369,12 +428,13 @@ function readProducts_() {
 function readCustomers_() {
   return rows_(SHEET.KH).filter(function (r) { return String(r[KH.TEN]).trim(); }).map(function (r) {
     return { name: String(r[KH.TEN]).trim(), phone: String(r[KH.SDT] || ''), address: String(r[KH.DC] || ''),
-             opening: num_(r[KH.NO]), note: String(r[KH.GC] || '') };
+             opening: num_(r[KH.NO]), note: String(r[KH.GC] || ''), type: String(r[KH.LOAI] || '').trim() };
   });
 }
 
-function readPrices_() {
-  const sh = sheet_(SHEET.BG);
+/** Giá riêng từng nhà: {khách: {mặt hàng: giá}} */
+function readOverrides_() {
+  const sh = sheet_(SHEET.GR);
   const out = {};
   if (!sh || sh.getLastRow() < 2 || sh.getLastColumn() < 2) return out;
   const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
@@ -384,59 +444,194 @@ function readPrices_() {
     if (!c) continue;
     for (let j = 1; j < head.length; j++) {
       const price = num_(v[i][j]);
-      if (head[j] && price > 0) {
-        out[c] = out[c] || {};
-        out[c][head[j]] = price;
-      }
+      if (head[j] && price > 0) { out[c] = out[c] || {}; out[c][head[j]] = price; }
     }
   }
   return out;
 }
 
-function setPrices_(customer, prices) {
+/** Bảng giá chung: {lists: ['Giá sỉ','Giá lẻ'], prices: {'Giá sỉ': {mặt hàng: giá}}} */
+function readListPrices_() {
+  const sh = sheet_(SHEET.BGC);
+  const out = { lists: [], prices: {} };
+  if (!sh || sh.getLastColumn() < 2) return out;
+  const v = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), sh.getLastColumn()).getValues();
+  const head = v[0].map(function (h) { return String(h).trim(); });
+  for (let j = 1; j < head.length; j++) if (head[j]) { out.lists.push(head[j]); out.prices[head[j]] = {}; }
+  for (let i = 1; i < v.length; i++) {
+    const prod = String(v[i][0]).trim();
+    if (!prod) continue;
+    for (let j = 1; j < head.length; j++) {
+      const price = num_(v[i][j]);
+      if (head[j] && price > 0) out.prices[head[j]][prod] = price;
+    }
+  }
+  return out;
+}
+
+function logPrice_(rows) {
+  if (!rows.length) return;
+  const sh = sheet_(SHEET.LS);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 7).setValues(rows);
+}
+
+/** Đặt/xóa giá riêng của một nhà. Giá 0 hoặc rỗng = bỏ giá riêng (dùng lại bảng giá chung). */
+function setOverrides_(customer, prices, user) {
   customer = String(customer || '').trim();
   if (!customer) throw new Error('Thiếu tên khách.');
-  const sh = sheet_(SHEET.BG);
+  const sh = sheet_(SHEET.GR);
   const lastCol = Math.max(1, sh.getLastColumn());
   const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
   const names = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
   let row = names.indexOf(customer);
-  if (row < 0) {
-    row = names.length;
-    sh.getRange(row + 2, 1).setValue(customer);
-  }
+  const now = new Date();
+  const log = [];
   Object.keys(prices).forEach(function (prod) {
-    const price = num_(prices[prod]);
-    if (!(price > 0)) return;
+    const price = Math.round(num_(prices[prod]));
     let col = head.indexOf(prod);
     if (col < 0) {
-      col = head.length;
-      head.push(prod);
+      if (!(price > 0)) return;
+      col = head.length; head.push(prod);
       sh.getRange(1, col + 1).setValue(prod).setFontWeight('bold').setBackground('#e8f0fe');
     }
-    sh.getRange(row + 2, col + 1).setValue(price);
+    if (row < 0) {
+      if (!(price > 0)) return;
+      row = names.length; names.push(customer);
+      sh.getRange(row + 2, 1).setValue(customer);
+    }
+    const cell = sh.getRange(row + 2, col + 1);
+    const old = num_(cell.getValue());
+    if (price > 0) { if (old !== price) { cell.setValue(price); log.push([now, user || '', 'Giá riêng', prod, customer, old || '', price]); } }
+    else if (old) { cell.setValue(''); log.push([now, user || '', 'Bỏ giá riêng', prod, customer, old, '']); }
+  });
+  logPrice_(log);
+}
+
+/** Sửa từng ô của bảng giá chung: changes = [{product, list, price}] */
+function setListPrices_(changes, user) {
+  const sh = sheet_(SHEET.BGC);
+  const v = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), Math.max(2, sh.getLastColumn())).getValues();
+  const head = v[0].map(function (h) { return String(h).trim(); });
+  const prods = v.map(function (r) { return String(r[0]).trim(); });
+  const now = new Date(), log = [];
+  (changes || []).forEach(function (c) {
+    const i = prods.indexOf(c.product), j = head.indexOf(c.list);
+    if (i < 1 || j < 1) return;
+    const price = Math.round(num_(c.price));
+    const old = num_(v[i][j]);
+    if (old === price) return;
+    sh.getRange(i + 1, j + 1).setValue(price > 0 ? price : '');
+    log.push([now, user || '', 'Bảng giá chung', c.product, c.list, old || '', price || '']);
+  });
+  logPrice_(log);
+  return log.length;
+}
+
+/** Tăng/giảm đồng loạt: cộng delta vào các mặt hàng đã chọn, ở mọi loại giá đã chọn (và giá riêng nếu chọn). */
+function adjustPrices_(p) {
+  const products = p.products || [];
+  const delta = Math.round(num_(p.delta));
+  if (!products.length) throw new Error('Chưa chọn mặt hàng nào.');
+  if (!delta) throw new Error('Chưa nhập số tiền tăng/giảm.');
+  const now = new Date(), log = [], user = String(p.user || '');
+  let skipped = 0;
+
+  const sh = sheet_(SHEET.BGC);
+  const nr = Math.max(1, sh.getLastRow()), nc = Math.max(2, sh.getLastColumn());
+  const v = sh.getRange(1, 1, nr, nc).getValues();
+  const head = v[0].map(function (h) { return String(h).trim(); });
+  const lists = (p.lists && p.lists.length) ? p.lists : head.slice(1).filter(String);
+  for (let i = 1; i < v.length; i++) {
+    const prod = String(v[i][0]).trim();
+    if (products.indexOf(prod) < 0) continue;
+    for (let j = 1; j < head.length; j++) {
+      if (lists.indexOf(head[j]) < 0) continue;
+      const old = num_(v[i][j]);
+      if (!(old > 0)) continue;
+      const nw = old + delta;
+      if (nw <= 0) { skipped++; continue; }
+      v[i][j] = nw;
+      log.push([now, user, 'Tăng/giảm ' + (delta > 0 ? '+' : '') + delta, prod, head[j], old, nw]);
+    }
+  }
+  if (log.length) sh.getRange(1, 1, nr, nc).setValues(v);
+
+  let nOver = 0;
+  if (p.includeOverrides !== false) {
+    const gr = sheet_(SHEET.GR);
+    if (gr.getLastRow() > 1 && gr.getLastColumn() > 1) {
+      const gnr = gr.getLastRow(), gnc = gr.getLastColumn();
+      const g = gr.getRange(1, 1, gnr, gnc).getValues();
+      const gh = g[0].map(function (h) { return String(h).trim(); });
+      for (let i = 1; i < g.length; i++) {
+        const cust = String(g[i][0]).trim();
+        if (!cust) continue;
+        for (let j = 1; j < gh.length; j++) {
+          if (products.indexOf(gh[j]) < 0) continue;
+          const old = num_(g[i][j]);
+          if (!(old > 0)) continue;
+          const nw = old + delta;
+          if (nw <= 0) { skipped++; continue; }
+          g[i][j] = nw; nOver++;
+          log.push([now, user, 'Tăng/giảm ' + (delta > 0 ? '+' : '') + delta, gh[j], cust + ' (giá riêng)', old, nw]);
+        }
+      }
+      if (nOver) gr.getRange(1, 1, gnr, gnc).setValues(g);
+    }
+  }
+  logPrice_(log);
+  return { ok: true, changed: log.length, overrides: nOver, skipped: skipped };
+}
+
+function priceLog_(limit) {
+  const rows = rows_(SHEET.LS);
+  return rows.slice(-(limit || 40)).reverse().map(function (r) {
+    return { time: isDate_(r[0]) ? Utilities.formatDate(r[0], TZ, 'dd/MM/yyyy HH:mm') : String(r[0]), user: String(r[1]), kind: String(r[2]),
+             product: String(r[3]), target: String(r[4]), old: num_(r[5]), price: num_(r[6]) };
   });
 }
 
-function ensureCustomer_(name) {
+/** Thêm khách mới hoặc sửa SĐT/địa chỉ/loại giá của khách cũ. */
+function setCustomer_(p) {
+  const name = String(p.name || '').trim();
+  if (!name) throw new Error('Thiếu tên khách.');
+  const sh = sheet_(SHEET.KH);
+  const data = rows_(SHEET.KH);
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][KH.TEN]).trim() === name) {
+      if (p.isNew) throw new Error('Đã có khách tên "' + name + '".');
+      if (p.phone !== undefined) sh.getRange(i + 2, KH.SDT + 1).setValue(p.phone);
+      if (p.address !== undefined) sh.getRange(i + 2, KH.DC + 1).setValue(p.address);
+      if (p.type !== undefined) sh.getRange(i + 2, KH.LOAI + 1).setValue(p.type);
+      return { ok: true };
+    }
+  }
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setValues([[name, p.phone || '', p.address || '', Math.round(num_(p.opening)), 'Thêm từ app ' + nowStr_(), p.type || '']]);
+  return { ok: true, added: true };
+}
+
+function ensureCustomer_(name, type) {
   const list = readCustomers_();
   if (list.some(function (c) { return c.name === name; })) return false;
   const sh = sheet_(SHEET.KH);
-  sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[name, '', '', 0, 'Thêm từ app ' + nowStr_()]]);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setValues([[name, '', '', 0, 'Thêm từ app ' + nowStr_(), type || '']]);
   return true;
 }
 
 function initData_() {
   const s = getSettings_();
   const d = debts_();
+  const lp = readListPrices_();
   const balances = {};
   d.list.forEach(function (c) { balances[c.name] = c.balance; });
   return {
     shop: s['Tên xưởng'] || '',
     users: splitList_(s['Người dùng']),
     products: readProducts_(),
-    customers: readCustomers_().map(function (c) { return { name: c.name, phone: c.phone, address: c.address }; }),
-    prices: readPrices_(),
+    customers: readCustomers_().map(function (c) { return { name: c.name, phone: c.phone, address: c.address, type: c.type }; }),
+    priceLists: lp.lists,
+    listPrices: lp.prices,
+    overrides: readOverrides_(),
     balances: balances,
     today: todayStr_()
   };
@@ -681,7 +876,7 @@ function save_(p) {
   const folder = dayFolder_(date);
   const label = id + ' ' + customer;
 
-  ensureCustomer_(customer);
+  ensureCustomer_(customer, String(e.priceType || ''));
 
   // File: ghi âm + ảnh
   const fileIds = { audio: '', photos: [] };
@@ -756,7 +951,7 @@ function save_(p) {
   ct.getRange(ct.getLastRow() + 1, 1, ctRows.length, ctRows[0].length).setValues(ctRows);
 
   // Lưu giá mới vào bảng giá của nhà này
-  if (p.savePrices && Object.keys(p.savePrices).length) setPrices_(customer, p.savePrices);
+  if (p.savePrices && Object.keys(p.savePrices).length) setOverrides_(customer, p.savePrices, user);
 
   return { ok: true, id: id, total: total, paid: paid,
            summary: customer + ': ' + fmtMoney_(total) + (total - paid > 0 ? ', ghi nợ ' + fmtMoney_(total - paid) : ', đã trả đủ') };
@@ -875,7 +1070,7 @@ function customer_(name) {
     if (it.status === OK) bal += it.kind === 'order' ? it.total - it.paid : -it.amount;
     it.balanceAfter = bal;
   });
-  return { info: info, prices: readPrices_()[name] || {}, balance: bal, items: items.reverse() };
+  return { info: info, overrides: readOverrides_()[name] || {}, balance: bal, items: items.reverse() };
 }
 
 function file_(id) {
