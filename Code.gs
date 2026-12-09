@@ -716,6 +716,7 @@ function handle_(req) {
     case 'cancel':     return withLock_(function () { return cancel_(p); });
     case 'day':        return Object.assign({ ok: true }, cached_('day:' + (validDate_(p.date) || todayStr_()), function () { return day_(p.date); }));
     case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_));
+    case 'report':     return Object.assign({ ok: true }, cached_('rep:' + p.from + ':' + p.to, function () { return report_(p); }));
     case 'customer':   return Object.assign({ ok: true }, cached_('cust:' + String(p.name || '').slice(0, 80), function () { return customer_(p.name); }));
     case 'setPrices':  return withLock_(function () { setOverrides_(p.customer, p.prices || {}, p.user); return { ok: true }; });
     case 'setListPrices': return withLock_(function () { return { ok: true, changed: setListPrices_(p.changes, p.user) }; });
@@ -1504,6 +1505,62 @@ function day_(date) {
     products: Object.keys(byProd).map(function (k) { const x = byProd[k]; x.kg = round2_(x.kg); return x; })
       .sort(function (a, b) { return a.product.localeCompare(b.product, 'vi'); }),
     entries: entries
+  };
+}
+
+/** Báo cáo trong khoảng ngày [from, to]: tổng, mặt hàng bán chạy, theo tháng, theo ngày, khách mua nhiều. */
+function report_(p) {
+  const from = validDate_(p.from), to = validDate_(p.to);
+  if (!from || !to) throw new Error('Khoảng ngày không hợp lệ.');
+  const inR = function (d) { return d >= from && d <= to; };
+  const active = readProducts_();
+  const info = {}; active.forEach(function (x) { info[x.name] = x; });
+  // Tên cũ (vd "Túi kính 30x42" trước khi bỏ cỡ) → gộp về mặt hàng hiện tại
+  const canon = function (n) {
+    if (info[n]) return n;
+    const m = active.filter(function (x) { return n.toLowerCase().indexOf(x.name.toLowerCase() + ' ') === 0; })[0];
+    return m ? m.name : n;
+  };
+  const T = { orders: 0, sales: 0, kg: 0, paidNow: 0, newDebt: 0, collected: 0 };
+  const custs = {}, prods = {}, months = {}, days = {}, groups = {};
+  orders_().forEach(function (o) {
+    if (o.status !== OK || !inR(o.date)) return;
+    T.orders++; T.sales += o.total; T.kg += o.kg; T.paidNow += o.paid; T.newDebt += o.debt;
+    custs[o.customer] = custs[o.customer] || { name: o.customer, sales: 0, kg: 0, orders: 0 };
+    custs[o.customer].sales += o.total; custs[o.customer].kg += o.kg; custs[o.customer].orders++;
+    days[o.date] = days[o.date] || { date: o.date, sales: 0, kg: 0 };
+    days[o.date].sales += o.total; days[o.date].kg += o.kg;
+  });
+  payments_().forEach(function (x) { if (x.status === OK && inR(x.date)) T.collected += x.amount; });
+  rows_(SHEET.CT).forEach(function (r) {
+    const d = dateStr_(r[CT.NGAY]);
+    if (String(r[CT.TT] || OK) !== OK || !inR(d)) return;
+    const name = canon(String(r[CT.MH]).trim());
+    const kg = num_(r[CT.KG]), money = num_(r[CT.TIEN]), qty = num_(r[CT.SL]);
+    const g = info[name] ? info[name].group : (name.toLowerCase().indexOf('chun') === 0 ? 'Chun' : 'Túi');
+    prods[name] = prods[name] || { product: name, group: g, unit: String(r[CT.DV] || ''), qty: 0, kg: 0, money: 0 };
+    prods[name].qty += qty; prods[name].kg += kg; prods[name].money += money;
+    groups[g] = groups[g] || { group: g, kg: 0, money: 0 };
+    groups[g].kg += kg; groups[g].money += money;
+    const mo = d.slice(0, 7);
+    months[mo] = months[mo] || { month: mo, kg: 0, money: 0, prods: {} };
+    months[mo].kg += kg; months[mo].money += money;
+    months[mo].prods[name] = months[mo].prods[name] || { product: name, kg: 0, money: 0 };
+    months[mo].prods[name].kg += kg; months[mo].prods[name].money += money;
+  });
+  const r2 = function (x) { return Math.round(x * 100) / 100; };
+  T.kg = r2(T.kg);
+  return {
+    from: from, to: to, totals: T,
+    products: Object.keys(prods).map(function (k) { const x = prods[k]; x.kg = r2(x.kg); return x; }).sort(function (a, b) { return b.kg - a.kg; }),
+    groups: Object.keys(groups).map(function (k) { const x = groups[k]; x.kg = r2(x.kg); return x; }),
+    months: Object.keys(months).sort().map(function (k) {
+      const m = months[k];
+      const top = Object.keys(m.prods).map(function (n) { const x = m.prods[n]; x.kg = r2(x.kg); return x; }).sort(function (a, b) { return b.kg - a.kg; });
+      return { month: k, kg: r2(m.kg), money: m.money, top: top.slice(0, 3) };
+    }),
+    days: Object.keys(days).sort().map(function (k) { const x = days[k]; x.kg = r2(x.kg); return x; }),
+    customers: Object.keys(custs).map(function (k) { const x = custs[k]; x.kg = r2(x.kg); return x; }).sort(function (a, b) { return b.sales - a.sales; }).slice(0, 10)
   };
 }
 
