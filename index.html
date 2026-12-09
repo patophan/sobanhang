@@ -248,6 +248,8 @@
   .gallery img { width: 100%; border-radius: 10px; margin-bottom: 10px; display: block; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 86px); background: #1f2937; color: #fff;
     padding: 12px 18px; border-radius: 12px; z-index: 60; max-width: 92vw; font-size: 16px; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .tbadge { display: inline-block; background: var(--red); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; margin-left: 4px; }
+  .tbadge.ok { background: var(--green); }
   .sendrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
   .sendrow small { display: block; color: var(--muted); font-size: 13px; }
   .sendrow .btn { flex: none; }
@@ -364,7 +366,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10a';
+const BUILD = '2026-12-10b';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1187,8 +1189,13 @@ function renderDay(d) {
   const buyers = {};
   d.entries.filter(e => e.kind === 'order' && e.status === 'OK').forEach(e => { buyers[e.customer] = (buyers[e.customer] || 0) + e.total; });
   const bn = Object.keys(buyers).sort((a, b) => a.localeCompare(b, 'vi'));
-  if (bn.length) {
-    const ns = bn.filter(n => sentMap.hd[d.date][n]).length;
+  const ns = bn.filter(n => sentMap.hd[d.date][n]).length;
+  const tab = S.dayTab || 'phieu';
+  h += `<div class="seg daytabs" style="margin:4px 0 12px">
+    <button data-dtab="phieu" class="${tab === 'phieu' ? 'on' : ''}">📋 Các phiếu (${d.entries.length})</button>
+    <button data-dtab="gui" class="${tab === 'gui' ? 'on' : ''}">🧾 Gửi hóa đơn ${bn.length ? `<span class="tbadge${ns === bn.length ? ' ok' : ''}">${ns}/${bn.length}</span>` : ''}</button></div>`;
+  if (tab === 'gui' && !bn.length) h += '<div class="empty">Ngày này chưa bán hàng cho nhà nào.</div>';
+  if (tab === 'gui' && bn.length) {
     const what = {};
     d.entries.filter(e => e.kind === 'order' && e.status === 'OK').forEach(e => (e.lines || []).forEach(l => {
       const m = what[e.customer] = what[e.customer] || {}; m[l.product] = (m[l.product] || 0) + (l.kg || l.qty); }));
@@ -1201,13 +1208,16 @@ function renderDay(d) {
         <div style="display:flex;gap:6px;flex:none"><button class="btn sm" data-viewhd="${esc(n)}">👁 Xem</button>
         <button class="btn sm${s ? '' : ' pri'}" data-sendhd="${esc(n)}">${s ? '↻ Gửi lại' : '📤 Gửi'}</button></div></div>`; }).join('')}</div>`;
   }
-  h += `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px"><b>Các phiếu trong ngày</b>
-    ${d.entries.length ? '<button class="btn sm" id="shareDay">📤 Gửi báo cáo</button>' : ''}</div>`;
-  h += d.entries.length ? d.entries.map(entryCard).join('') : '<div class="empty">Chưa có phiếu nào trong ngày này.</div>';
+  if (tab === 'phieu') {
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px"><b>Các phiếu trong ngày</b>
+      ${d.entries.length ? '<button class="btn sm" id="shareDay">📤 Gửi báo cáo</button>' : ''}</div>`;
+    h += d.entries.length ? d.entries.map(entryCard).join('') : '<div class="empty">Chưa có phiếu nào trong ngày này.</div>';
+  }
   $('#dayBody').innerHTML = h;
   bindEntries($('#dayBody'), () => loadDay(d.date), d.entries);
   const sb = $('#shareDay'); if (sb) sb.onclick = () => shareText(dayReport(d), 'Báo cáo ngày ' + fmtDate(d.date));
   const hb = $('#histBtn'); if (hb) hb.onclick = openHistory;
+  $$('[data-dtab]').forEach(b => b.onclick = () => { S.dayTab = b.dataset.dtab; renderDay(d); });
   $$('[data-viewhd]').forEach(b => b.onclick = () => sendInvoice('hd', b.dataset.viewhd, d.date, () => renderDay(d)));
   $$('[data-sendhd]').forEach(b => b.onclick = () => quickSend(b.dataset.sendhd, d.date, () => renderDay(d)));
   // Tải sẵn dữ liệu từng nhà để bấm "Gửi" là mở Zalo ngay
