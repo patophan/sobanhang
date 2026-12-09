@@ -366,7 +366,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10d';
+const BUILD = '2026-12-10e';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -677,6 +677,8 @@ async function toWav16k(blob) {
 const prodOf = name => (S.data?.products || []).find(p => p.name === name);
 const isBag = p => p && !p.kgStd;           // chun: mỗi bao nặng khác nhau
 const lists = () => S.data?.priceLists || [];
+/** Loại giá mặc định cho khách mới / khách chưa chọn: Giá lẻ */
+const defList = () => lists().includes('Giá lẻ') ? 'Giá lẻ' : (lists()[0] || '');
 const custObj = name => (S.data?.customers || []).find(c => c.name === name);
 const custType = name => { const c = custObj(name); return c && lists().includes(c.type) ? c.type : ''; };
 /** Túi (bán theo bịch): giá chung cho cả nhóm, lưu ở khóa "■ Tên nhóm". Chun (bán theo bao): giá từng cỡ. */
@@ -690,7 +692,7 @@ const overrideOf = (cust, prod) => (S.data?.overrides?.[cust] || {})[priceKey(pr
 /** Giá đang áp cho nhà này: giá riêng nếu có, không thì giá theo loại giá của nhà (sỉ/lẻ). */
 function effPrice(cust, prod, typeHint) {
   const o = overrideOf(cust, prod); if (o) return o;
-  return listPrice(custType(cust) || typeHint || lists()[0] || '', prod);
+  return listPrice(custType(cust) || typeHint || defList(), prod);
 }
 const tablePrice = (cust, prod) => effPrice(cust, prod, S.draft && S.draft.priceType);
 const knownCustomer = name => (S.data?.customers || []).some(c => c.name === name);
@@ -702,7 +704,7 @@ function newLine(product = '') {
 function emptyDraft(type, extra = {}) {
   return Object.assign({ type, date: todayStr(), customer: '', lines: type === 'order' ? [newLine()] : [], paidAll: false, paid: 0,
     amount: 0, note: '', transcript: '', unsure: '', audioId: '', audioUrl: '', photos: [], savePriceChanges: true, error: '',
-    priceType: (S.data?.priceLists || [])[0] || '' }, extra);
+    priceType: defList() }, extra);
 }
 function fromServerDraft(d, audioId, audioUrl) {
   const dr = emptyDraft(d.type, { date: d.date || todayStr(), customer: d.customer || '', paidAll: !!d.paidAll, paid: d.paid || 0,
@@ -865,7 +867,7 @@ function renderForm() {
     <div id="custSugg"></div>
     ${dr.customer && !known ? `<div class="note w">Khách mới – sẽ được thêm vào danh sách. Nếu là nhà cũ bị nghe nhầm tên, gõ lại để chọn đúng.</div>
       ${lists().length ? `<label class="f">Loại giá cho khách mới</label><select class="in" id="ptypeIn">${lists().map(t => `<option${t === dr.priceType ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}` : ''}
-    ${dr.customer && known ? `<div class="note i">Đang nợ: <b>${fmtMoney(bal)}</b> · Giá: <b>${esc(custType(dr.customer) || ((lists()[0] || '') + ' (chưa chọn loại)'))}</b></div>` : ''}
+    ${dr.customer && known ? `<div class="note i">Đang nợ: <b>${fmtMoney(bal)}</b> · Giá: <b>${esc(custType(dr.customer) || (defList() + ' (chưa chọn loại)'))}</b></div>` : ''}
     <label class="f">Ngày</label>
     <input class="in" type="date" id="dateIn" value="${esc(dr.date)}">
   </div>`;
@@ -1415,7 +1417,7 @@ function renderCustomer(c) {
   S.lastEntries = c.items;
   const ov = c.overrides || {};
   const type = lists().includes(i.type) ? i.type : '';
-  const useType = type || lists()[0] || '';
+  const useType = type || defList();
   const groups = productGroups();
   let h = `<div class="card"><div style="font-size:22px;font-weight:800">${esc(i.name)}</div>
     ${i.phone ? `<div><a href="tel:${esc(i.phone)}">📞 ${esc(i.phone)}</a></div>` : ''}
@@ -1655,7 +1657,7 @@ function bindRieng() {
   const pick = name => { if (Object.keys(G.redits).length) toast('Đã bỏ các giá chưa lưu của ' + G.rc + '.'); G.rc = name; G.redits = {}; renderGia(); };
   $('#rcSel').onchange = e => pick(e.target.value);
   $$('[data-rc]').forEach(b => b.onclick = () => pick(b.dataset.rc));
-  const c = custObj(G.rc) || {}; const type = lists().includes(c.type) ? c.type : (lists()[0] || '');
+  const c = custObj(G.rc) || {}; const type = lists().includes(c.type) ? c.type : defList();
   const mine = (S.data.overrides || {})[G.rc] || {};
   $$('[data-rp]').forEach(el => {
     el.onfocus = () => el.select();
@@ -1711,7 +1713,7 @@ function bindKhach() {
   $('#addCust').onclick = () => {
     openSheet(`<h2 style="font-size:18px">Thêm khách mới</h2>
       <label class="f">Tên khách (thống nhất một tên cho mỗi nhà)</label><input class="in" id="ncName">
-      <label class="f">Loại giá</label><select class="in" id="ncType">${lists().map(t => `<option>${esc(t)}</option>`).join('')}</select>
+      <label class="f">Loại giá</label><select class="in" id="ncType">${lists().map(t => `<option${t === defList() ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
       <label class="f">SĐT</label><input class="in" id="ncPhone" inputmode="tel">
       <label class="f">Địa chỉ</label><input class="in" id="ncAddr">
       <label class="f">Nợ cũ (trước khi dùng app)</label><input class="in" id="ncOpen" inputmode="numeric" placeholder="0">

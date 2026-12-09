@@ -18,7 +18,7 @@ const SHEET = {
 const HEADERS = {
   SanPham:   ['Tên mặt hàng', 'Nhóm', 'Cỡ', 'Đơn vị', 'Kg chuẩn / đơn vị', 'Cách gọi khác (cho AI hiểu)', 'Đang bán'],
   KhachHang: ['Tên khách', 'SĐT', 'Địa chỉ', 'Nợ đầu kỳ', 'Ghi chú', 'Loại giá'],
-  BangGiaChung: ['Mặt hàng', 'Giá sỉ 1', 'Giá sỉ 2', 'Giá lẻ 1', 'Giá lẻ 2'],
+  BangGiaChung: ['Mặt hàng', 'Giá sỉ', 'Giá lẻ'],
   GiaRieng:  ['Khách  \\  Giá riêng/kg'],
   LichSuGia: ['Thời gian', 'Người', 'Kiểu', 'Mặt hàng', 'Áp cho', 'Giá cũ', 'Giá mới'],
   DaGuiKhach: ['Thời gian', 'Người gửi', 'Loại phiếu', 'Kỳ / ngày', 'Khách'],
@@ -40,7 +40,9 @@ const SP = { TEN: 0, NHOM: 1, CO: 2, DV: 3, KG: 4, ALIAS: 5, BAN: 6 };
 const OK = 'OK';
 const GROUP_MARK = '■ ';   // dòng tiêu đề nhóm trong BangGiaChung
 const ADD_MARK = '➕';      // dòng hướng dẫn thêm mặt hàng ở cuối BangGiaChung
-const LIST_RENAME = { 'Giá sỉ': 'Giá sỉ 1', 'Giá lẻ': 'Giá lẻ 1' };
+const LIST_RENAME = { 'Giá sỉ 1': 'Giá sỉ', 'Giá lẻ 1': 'Giá lẻ' };
+const LIST_DROP = ['Giá sỉ 2', 'Giá lẻ 2'];      // đã bỏ (12/2026): chỉ còn Giá sỉ + Giá lẻ
+const DEFAULT_LIST = 'Giá lẻ';                    // khách mới mặc định giá lẻ
 const HUY = 'Hủy';
 
 /* ============================ CÀI ĐẶT ============================ */
@@ -254,7 +256,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v10') return;
+  if (cache.get('schema') === 'v11') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -265,7 +267,8 @@ function ensureSchema_() {
   if (String(kh.getRange(1, KH.LOAI + 1).getValue()).trim() === '') {
     kh.getRange(1, KH.LOAI + 1).setValue('Loại giá').setFontWeight('bold').setBackground('#e8f0fe');
   }
-  // Đổi tên loại giá cũ của khách: Giá sỉ → Giá sỉ 1, Giá lẻ → Giá lẻ 1
+  migrateTwoLists_();
+  // Đổi tên loại giá cũ của khách: Giá sỉ 1 → Giá sỉ, Giá lẻ 1 → Giá lẻ
   const kd = rows_(SHEET.KH);
   kd.forEach(function (r, i) {
     const t = String(r[KH.LOAI] || '').trim();
@@ -289,7 +292,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v10', 21600);
+  cache.put('schema', 'v11', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -467,7 +470,7 @@ function rebuildBGC_(bgc) {
   const oldHead = v[0].map(function (h) { const t = String(h).trim(); return LIST_RENAME[t] || t; });
   // Cột giá: 4 cột chuẩn trước, rồi các cột anh tự thêm
   const head = HEADERS.BangGiaChung.slice();
-  oldHead.slice(1).forEach(function (h) { if (h && head.indexOf(h) < 0) head.push(h); });
+  oldHead.slice(1).forEach(function (h) { if (h && head.indexOf(h) < 0 && LIST_DROP.indexOf(h) < 0) head.push(h); });
   const old = {};
   for (let i = 1; i < v.length; i++) {
     let n = String(v[i][0]).trim();
@@ -1138,7 +1141,7 @@ function ensureCustomer_(name, type) {
   const list = readCustomers_();
   if (list.some(function (c) { return c.name === name; })) return false;
   const sh = sheet_(SHEET.KH);
-  sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setValues([[name, '', '', 0, 'Thêm từ app ' + nowStr_(), type || '']]);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setValues([[name, '', '', 0, 'Thêm từ app ' + nowStr_(), type || DEFAULT_LIST]]);
   return true;
 }
 
@@ -2032,4 +2035,37 @@ function markSent_(p) {
   const sh = sheet_(SHEET.GUI) || ensureSheet_(ss_(), SHEET.GUI, HEADERS.DaGuiKhach);
   sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[new Date(), String(p.user || ''), kind === 'no' ? 'Bảng tổng nợ' : 'Hóa đơn', "'" + key, cus]]);
   return { ok: true, time: Utilities.formatDate(new Date(), TZ, 'HH:mm dd/MM') };
+}
+
+
+/**
+ * Một lần (12/2026): bỏ Giá sỉ 2 / Giá lẻ 2, chỉ giữ Giá sỉ + Giá lẻ.
+ * Nhà đang dùng "… 2": chuyển về loại chính, giá nào khác thì ghi thành GIÁ RIÊNG của nhà đó (không mất giá).
+ * Nhà chưa chọn loại giá → Giá lẻ.
+ */
+function migrateTwoLists_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('twoLists')) return;
+  const lp = readListPrices_();
+  const ov = readOverrides_();
+  const kh = sheet_(SHEET.KH);
+  const kd = rows_(SHEET.KH);
+  const base = { 'Giá sỉ 2': 'Giá sỉ 1', 'Giá lẻ 2': 'Giá lẻ 1' };
+  const target = { 'Giá sỉ 2': 'Giá sỉ', 'Giá lẻ 2': 'Giá lẻ', 'Giá sỉ 1': 'Giá sỉ', 'Giá lẻ 1': 'Giá lẻ', 'Giá sỉ': 'Giá sỉ', 'Giá lẻ': 'Giá lẻ' };
+  kd.forEach(function (r, i) {
+    const name = String(r[KH.TEN] || '').trim(); if (!name) return;
+    const t = String(r[KH.LOAI] || '').trim();
+    if (base[t] && lp.prices[t]) {
+      const b = lp.prices[base[t]] || {}, mine = ov[name] || {}, add = {};
+      Object.keys(lp.prices[t]).forEach(function (prod) {
+        const pr = lp.prices[t][prod];
+        if (pr > 0 && pr !== b[prod] && !mine[prod] && prod.indexOf(GROUP_MARK) !== 0) add[prod] = pr;
+      });
+      if (Object.keys(add).length) setOverrides_(name, add, 'Tự chuyển ' + t);
+    }
+    const nt = target[t] || DEFAULT_LIST;
+    if (nt !== t) kh.getRange(i + 2, KH.LOAI + 1).setValue(nt);
+  });
+  props.setProperty('twoLists', '1');
+  MEMO_ = {};
 }
