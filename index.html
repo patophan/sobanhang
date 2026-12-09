@@ -361,6 +361,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
+const BUILD = '2026-12-09b';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -395,7 +396,7 @@ const moneyIn = n => n ? fmtNum(Math.round(n)) : '';
 async function api(action, payload = {}) {
   let res;
   try {
-    res = await fetch(S.api, { method: 'POST', body: JSON.stringify({ pin: S.pin, action, payload }) });
+    res = await fetch(S.api, { method: 'POST', body: JSON.stringify({ pin: S.pin, user: S.user, action, payload }) });
   } catch (e) {
     throw new Error('Không kết nối được. Kiểm tra mạng rồi thử lại.');
   }
@@ -403,6 +404,7 @@ async function api(action, payload = {}) {
   try { j = await res.json(); } catch (e) { throw new Error('Máy chủ trả lời lạ (mã ' + res.status + '). Kiểm tra lại đường link.'); }
   if (!j.ok) {
     if (j.error === 'PIN_SAI') { logout('Mã PIN không đúng hoặc đã bị đổi.'); throw new Error('Mã PIN không đúng.'); }
+    if (j.error === 'PIN_RIENG') { store.del('user'); S.user = ''; logout('Tên này đã có mã PIN riêng. Nhập mã PIN riêng của mình để vào.'); throw new Error('Cần mã PIN riêng.'); }
     throw new Error(j.error || 'Có lỗi xảy ra.');
   }
   return j;
@@ -458,11 +460,15 @@ $('#pinBtn').onclick = async () => {
   S.api = apiVal; S.pin = $('#pinInput').value.trim();
   const btn = $('#pinBtn'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
   try {
+    S.user = '';
     const r = await api('hello');
     if (!API_URL) store.set('api', S.api);
     store.set('pin', S.pin);
+    // Mã PIN riêng → biết ngay là ai, vào luôn
+    if (r.me) { S.user = r.me; store.set('user', S.user); startApp(); return; }
     $('#loginPin').classList.add('hidden'); $('#loginUser').classList.remove('hidden');
-    $('#userPick').innerHTML = (r.users.length ? r.users : ['Tôi']).map(u => `<button class="btn" data-u="${esc(u)}">${esc(u)}</button>`).join('');
+    $('#userPick').innerHTML = r.users.length ? r.users.map(u => `<button class="btn" data-u="${esc(u)}">${esc(u)}</button>`).join('')
+      : '<div class="mini">Ai cũng đã có mã PIN riêng. Quay lại và nhập mã riêng của mình.</div>';
     $$('#userPick button').forEach(b => b.onclick = () => { S.user = b.dataset.u; store.set('user', S.user); startApp(); });
   } catch (e) {
     if (e.message !== 'Mã PIN không đúng.') showLogin(e.message); else showLogin('Mã PIN không đúng.');
@@ -475,11 +481,45 @@ $('#userChip').onclick = () => {
   openSheet(`<h2>👤 ${esc(S.user)}</h2>
     <button class="btn big" id="chUser" style="margin-bottom:10px">Đổi người dùng</button>
     <button class="btn big" id="reload" style="margin-bottom:10px">Tải lại dữ liệu</button>
+    <button class="btn big" id="myPin" style="margin-bottom:10px">🔒 Đặt mã PIN riêng của tôi</button>
     <button class="btn big red" id="lo">Thoát (phải nhập lại PIN)</button>`);
   $('#chUser').onclick = () => { closeSheet(); store.del('user'); S.user = ''; showLogin(); $('#pinInput').value = S.pin; $('#pinBtn').click(); };
   $('#reload').onclick = async () => { closeSheet(); await loadInit(); toast('Đã tải lại.'); };
+  $('#myPin').onclick = openMyPin;
   $('#lo').onclick = () => { closeSheet(); logout(); };
 };
+
+function openMyPin() {
+  openSheet(`<h2 style="font-size:18px">🔒 Mã PIN riêng của ${esc(S.user)}</h2>
+    <p class="mini">Có mã riêng rồi thì chỉ mã này mới vào được tên <b>${esc(S.user)}</b> (mã chung không dùng được cho tên này nữa). Máy nào đang vào tên này sẽ phải nhập mã mới.</p>
+    <label class="f">Mã mới (4–12 chữ số)</label><input id="np1" class="in" type="password" inputmode="numeric" autocomplete="new-password">
+    <label class="f">Nhập lại mã mới</label><input id="np2" class="in" type="password" inputmode="numeric" autocomplete="new-password">
+    <div id="npErr" class="errbox hidden" style="margin-top:8px"></div>
+    <button class="btn big pri" id="npOk" style="margin-top:12px">Lưu mã riêng</button>
+    <button class="btn big ghost" id="npNo" style="margin-top:8px">Thôi</button>`);
+  $('#npNo').onclick = closeSheet;
+  $('#npOk').onclick = async () => {
+    const a = $('#np1').value.trim(), b = $('#np2').value.trim(), err = $('#npErr');
+    const bad = m => { err.textContent = m; err.classList.remove('hidden'); };
+    if (!/^\d{4,12}$/.test(a)) return bad('Mã phải là 4–12 chữ số.');
+    if (a !== b) return bad('Hai lần nhập không giống nhau.');
+    const btn = $('#npOk'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    try {
+      await api('setMyPin', { newPin: a });
+      S.pin = a; store.set('pin', a);
+      closeSheet(); toast('Đã đặt mã PIN riêng. Lần sau vào app bằng mã này.');
+    } catch (e) { bad(e.message); btn.disabled = false; btn.textContent = 'Lưu mã riêng'; }
+  };
+}
+
+/** Điện thoại còn giữ bản app cũ → tự tải bản mới. */
+async function checkUpdate() {
+  try {
+    const t = await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then(r => r.text());
+    const m = t.match(/const BUILD = '([^']+)'/);
+    if (m && m[1] !== BUILD && !S.draft) { if (store.get('reloadedFor') !== m[1]) { store.set('reloadedFor', m[1]); location.reload(); } }
+  } catch (e) {}
+}
 
 async function loadInit() {
   const d = await api('init');
@@ -490,6 +530,7 @@ async function loadInit() {
 }
 
 async function startApp() {
+  checkUpdate();
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#userChip').textContent = '👤 ' + S.user;
   // Mở ngay bằng dữ liệu đã nhớ trên máy, rồi cập nhật ngầm
@@ -970,7 +1011,8 @@ function bindForm() {
       if (k === 'price') {
         el.oninput = () => { l.price = parseMoney(el.value); l.priceEdited = true; el.classList.toggle('need', !l.price); refreshCalc(i); };
         el.onblur = () => { el.value = moneyIn(l.price); };
-        el.onchange = () => renderForm();
+        // Vẽ lại sau một nhịp: nếu người dùng vừa bấm nút "Ghi/Lưu" thì cú bấm không bị mất
+        el.onchange = () => setTimeout(() => { if (S.draft === dr && !S.saving) renderForm(); }, 300);
       }
     });
     $$('[data-bagwrap]').forEach(bindBagInputs);
@@ -1075,6 +1117,10 @@ async function saveDraft() {
   dr.error = validate(dr);
   if (dr.error) { renderForm(); window.scrollTo(0, 0); return; }
   const btn = $('#okBtn'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Đang ghi…';
+  S.saving = true;
+  try { await doSave(dr, btn); } finally { S.saving = false; }
+}
+async function doSave(dr, btn) {
   const savePrices = {};
   const lines = dr.type === 'order' ? dr.lines.map(l => {
     const c = lineCalc(l);
@@ -1182,7 +1228,7 @@ function entryCard(e) {
       ${e.files?.audio ? `<button class="btn sm" data-audio="${esc(e.files.audio)}">▶ Nghe ghi âm</button>` : ''}
       ${nPh ? `<button class="btn sm" data-photos="${esc(e.files.photos.join(','))}">🖼 Ảnh (${nPh})</button>` : ''}
       ${e.transcript ? `<button class="btn sm" data-tr="1">💬 Lời nói</button>` : ''}
-      ${!cx && isEditor() ? `<button class="btn sm" data-edit="${esc(e.id)}">✏️ Sửa</button>` : ''}
+      ${!cx && isEditor() ? `<button class="btn sm" data-edit="${esc(e.id)}">✏️ Sửa phiếu</button>` : ''}
       ${!cx && canCancel(e) ? `<button class="btn sm red" data-cancel="${esc(e.id)}">Hủy phiếu</button>` : ''}
     </div>
     <div class="extra"></div>

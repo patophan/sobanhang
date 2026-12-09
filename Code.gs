@@ -11,7 +11,7 @@
 const TZ = 'Asia/Ho_Chi_Minh';
 
 const SHEET = {
-  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', LSS: 'LichSuSua', DH: 'DonHang',
+  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', LSS: 'LichSuSua', ND: 'NguoiDung', DH: 'DonHang',
   CT: 'ChiTiet', TN: 'ThuNo', CN: 'CongNo', NG: 'TheoNgay', CD: 'CaiDat'
 };
 
@@ -21,6 +21,7 @@ const HEADERS = {
   BangGiaChung: ['Mặt hàng', 'Giá sỉ 1', 'Giá sỉ 2', 'Giá lẻ 1', 'Giá lẻ 2'],
   GiaRieng:  ['Khách  \\  Giá riêng/kg'],
   LichSuGia: ['Thời gian', 'Người', 'Kiểu', 'Mặt hàng', 'Áp cho', 'Giá cũ', 'Giá mới'],
+  NguoiDung: ['Tên', 'Mã PIN riêng', 'Được sửa phiếu cũ', 'Ghi chú'],
   LichSuSua: ['Thời gian', 'Người', 'Hành động', 'Mã phiếu', 'Khách', 'Nội dung', 'Dữ liệu cũ (để hoàn tác)', 'Đã hoàn tác'],
   DonHang:   ['Mã đơn', 'Ngày', 'Khách', 'Người ghi', 'Chi tiết', 'Tổng kg', 'Tổng tiền', 'Trả ngay', 'Ghi nợ', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
   ChiTiet:   ['Mã đơn', 'Ngày', 'Khách', 'Mặt hàng', 'Số lượng', 'Đơn vị', 'Kg', 'Giá/kg', 'Thành tiền', 'Kg từng bao', 'Trạng thái'],
@@ -252,7 +253,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v8') return;
+  if (cache.get('schema') === 'v9') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -275,10 +276,7 @@ function ensureSchema_() {
   if (String(st['Mô hình AI'] || '').trim() === 'gemini-flash-latest') setSetting_('Mô hình AI', 'gemini-2.5-flash');
   if (st['Mô hình AI dự phòng'] === undefined) setSetting_('Mô hình AI dự phòng', 'gemini-flash-lite-latest', 'Dùng khi mô hình chính quá tải. Để nguyên nếu không rõ.');
   ensureSheet_(ss, SHEET.LSS, HEADERS.LichSuSua);
-  // Ô cài đặt "Người được sửa phiếu cũ" (tên điền trên Sheet, không để trong code)
-  if (getSettings_()['Người được sửa phiếu cũ'] === undefined) {
-    setSetting_('Người được sửa phiếu cũ', '', 'Tên những người được sửa/hủy mọi phiếu (cả ngày cũ) và hoàn tác, cách nhau dấu phẩy. Người khác chỉ hủy được phiếu của mình trong ngày.');
-  }
+  migrateUsers_(ss);
   MEMO_ = {};
   dongBoBangGia();
   if (isNewBgc) {
@@ -289,7 +287,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v8', 21600);
+  cache.put('schema', 'v9', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -651,6 +649,7 @@ function onEdit(e) {
     if (!e || !e.range) return;
     bumpVer_();                                  // sửa tay trên Sheet → app lấy dữ liệu mới
     if (e.range.getSheet().getName() === SHEET.CD) CacheService.getScriptCache().remove('settings');
+    if (e.range.getSheet().getName() === SHEET.ND) CacheService.getScriptCache().remove('users');
     const sh = e.range.getSheet();
     // Sửa "Loại giá" ở trang GiaRieng → cập nhật luôn KhachHang
     if (sh.getName() === SHEET.GR && e.range.getColumn() === 2 && e.range.getRow() > 1) {
@@ -709,11 +708,14 @@ function doPost(e) {
 }
 
 function handle_(req) {
-  checkPin_(req.pin);
   ensureSchema_();
   const p = req.payload || {};
+  const auth = checkPin_(req.pin, req.user !== undefined ? req.user : p.user);
+  // Người ghi luôn là người đã xác thực (không giả tên người khác được)
+  if (auth.user) p.user = auth.user;
   switch (req.action) {
-    case 'hello':      return { ok: true, users: splitList_(getSettings_()['Người dùng']), shop: getSettings_()['Tên xưởng'] || '' };
+    case 'hello':      return hello_(auth);
+    case 'setMyPin':   return withLock_(function () { return setMyPin_(auth, p); });
     case 'init':       return Object.assign({ ok: true }, cached_('init', initData_));
     case 'parseVoice': return Object.assign({ ok: true }, parseVoice_(p));
     case 'parseText':  return Object.assign({ ok: true }, parseText_(p));
@@ -740,15 +742,103 @@ function handle_(req) {
   }
 }
 
-function checkPin_(pin) {
+/**
+ * Mã PIN riêng (trang NguoiDung) → biết ngay là ai.
+ * Mã PIN chung (CaiDat) → chỉ dùng được cho người CHƯA có mã riêng.
+ */
+function checkPin_(pin, user) {
   const cache = CacheService.getScriptCache();
   const fails = Number(cache.get('pinfail') || 0);
   if (fails >= 10) throw new Error('Nhập sai mã PIN quá nhiều lần. Đợi 10 phút rồi thử lại.');
-  const right = String(getSettings_()['Mã PIN'] || '').trim();
-  if (!right || String(pin || '').trim() !== right) {
+  pin = String(pin || '').trim(); user = String(user || '').trim();
+  const list = users_();
+  const owner = pin ? list.filter(function (u) { return u.pin && u.pin === pin; })[0] : null;
+  if (owner) return { user: owner.name, own: true };
+  const shared = String(getSettings_()['Mã PIN'] || '').trim();
+  if (!shared || pin !== shared) {
     cache.put('pinfail', String(fails + 1), 600);
     throw new Error('PIN_SAI');
   }
+  const u = list.filter(function (x) { return x.name === user; })[0];
+  if (u && u.pin) throw new Error('PIN_RIENG');
+  return { user: user, own: false };
+}
+
+/** Danh sách người dùng từ trang NguoiDung. */
+function users_() {
+  return memo_('users', function () {
+    const c = CacheService.getScriptCache();
+    try { const hit = c.get('users'); if (hit) return JSON.parse(hit); } catch (e) { }
+    const out = [];
+    if (sheet_(SHEET.ND)) rows_(SHEET.ND).forEach(function (r) {
+      const name = String(r[0] || '').trim();
+      if (!name) return;
+      out.push({ name: name, pin: String(r[1] || '').trim(), editor: /^(có|co|x|yes|1|true)$/i.test(String(r[2]).trim()) });
+    });
+    try { c.put('users', JSON.stringify(out), 300); } catch (e) { }
+    return out;
+  });
+}
+function clearUsers_() { try { CacheService.getScriptCache().remove('users'); } catch (e) { } delete MEMO_['users']; delete MEMO_['rows:' + SHEET.ND]; }
+function userNames_() { return users_().map(function (u) { return u.name; }); }
+function editorNames_() { return users_().filter(function (u) { return u.editor; }).map(function (u) { return u.name; }); }
+
+/** Một lần: chuyển "Người dùng" + "Người được sửa phiếu cũ" từ CaiDat sang trang NguoiDung. */
+function migrateUsers_(ss) {
+  const ex = ss.getSheetByName(SHEET.ND);
+  if (ex && ex.getLastRow() > 1) return;
+  const st = getSettings_();
+  const names = splitList_(st['Người dùng']), eds = splitList_(st['Người được sửa phiếu cũ']);
+  const sh = ensureSheet_(ss, SHEET.ND, HEADERS.NguoiDung);
+  const rows = (names.length ? names : ['Tôi']).map(function (n) {
+    return [n, '', eds.indexOf(n) >= 0 ? 'Có' : 'Không', ''];
+  });
+  sh.getRange(2, 1, rows.length, 4).setValues(rows);
+  sh.getRange('B2:B').setNumberFormat('@');
+  sh.setColumnWidth(1, 140); sh.setColumnWidth(2, 130); sh.setColumnWidth(3, 150); sh.setColumnWidth(4, 360);
+  const rule = SpreadsheetApp.newDataValidation().requireValueInList(['Có', 'Không'], true).build();
+  sh.getRange('C2:C50').setDataValidation(rule);
+  sh.getRange('E1').setValue('Mỗi người một dòng. "Mã PIN riêng" để trống thì người đó vào bằng Mã PIN chung (trang CaiDat). ' +
+    'Ai có mã riêng thì chỉ mã đó vào được tên mình. "Được sửa phiếu cũ" = Có: được sửa/hủy mọi phiếu và hoàn tác.');
+  // Xóa 2 dòng cũ trong CaiDat
+  const cd = ss.getSheetByName(SHEET.CD);
+  const data = cd.getRange(1, 1, cd.getLastRow(), 1).getValues();
+  for (let i = data.length - 1; i >= 1; i--) {
+    const k = String(data[i][0]).trim();
+    if (k === 'Người dùng' || k === 'Người được sửa phiếu cũ') cd.deleteRow(i + 1);
+  }
+  try { CacheService.getScriptCache().remove('settings'); } catch (e) { }
+  delete MEMO_['settings']; delete MEMO_['rows:' + SHEET.CD];
+  clearUsers_();
+}
+
+function hello_(auth) {
+  const shop = getSettings_()['Tên xưởng'] || '';
+  if (auth.own) return { ok: true, me: auth.user, users: [auth.user], shop: shop };
+  // Mã chung: chỉ chọn được những người chưa có mã riêng
+  const free = users_().filter(function (u) { return !u.pin; }).map(function (u) { return u.name; });
+  return { ok: true, users: free, shop: shop };
+}
+
+/** Tự đặt / đổi mã PIN riêng của mình. */
+function setMyPin_(auth, p) {
+  const me = String(auth.user || '').trim();
+  if (!me) throw new Error('Chưa chọn tên người dùng.');
+  const np = String(p.newPin || '').trim();
+  if (!/^\d{4,12}$/.test(np)) throw new Error('Mã PIN riêng phải là 4–12 chữ số.');
+  if (np === String(getSettings_()['Mã PIN'] || '').trim()) throw new Error('Mã riêng phải khác mã PIN chung.');
+  clearUsers_();
+  const list = users_();
+  if (list.some(function (u) { return u.name !== me && u.pin === np; })) throw new Error('Mã này trùng với người khác, chọn mã khác.');
+  const sh = sheet_(SHEET.ND);
+  const data = rows_(SHEET.ND);
+  let found = false;
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][0]).trim() === me) { sh.getRange(i + 2, 2).setNumberFormat('@').setValue(np); found = true; break; }
+  }
+  if (!found) throw new Error('Không thấy tên ' + me + ' trong trang NguoiDung.');
+  clearUsers_();
+  return { ok: true };
 }
 
 function withLock_(fn) {
@@ -1056,8 +1146,8 @@ function initData_() {
   d.list.forEach(function (c) { balances[c.name] = c.balance; });
   return {
     shop: s['Tên xưởng'] || '',
-    users: splitList_(s['Người dùng']),
-    editors: splitList_(s['Người được sửa phiếu cũ']),
+    users: userNames_(),
+    editors: editorNames_(),
     products: readProducts_(),
     customers: readCustomers_().map(function (c) { return { name: c.name, phone: c.phone, address: c.address, type: c.type }; }),
     priceLists: lp.lists,
@@ -1449,7 +1539,7 @@ function save_(p) {
 /* ============================ QUYỀN · SỬA · HOÀN TÁC ============================ */
 
 function isEditor_(user) {
-  return splitList_(getSettings_()['Người được sửa phiếu cũ']).indexOf(String(user || '').trim()) >= 0;
+  return editorNames_().indexOf(String(user || '').trim()) >= 0;
 }
 
 /** Tìm phiếu theo mã: trả về {isPay, sheetName, sh, rowIndex(1-based), row} */
@@ -1477,7 +1567,7 @@ function checkCanModify_(f, user, action) {
   const today = todayStr_();
   const createdToday = isDate_(tao) ? dateStr_(tao) === today : false;
   if (who !== String(user || '').trim() || !createdToday) {
-    const eds = splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ');
+    const eds = editorNames_().join(' hoặc ');
     throw new Error('Bạn chỉ được ' + action + ' phiếu của chính mình ghi trong hôm nay. Phiếu này nhờ ' + (eds || 'người quản lý') + ' ' + action + '.');
   }
 }
@@ -1537,7 +1627,7 @@ function buildLines_(raw) {
 /** Sửa phiếu (chỉ người trong danh sách "Người được sửa phiếu cũ"). Ghi lại dữ liệu cũ để hoàn tác. */
 function edit_(p) {
   const id = String(p.id || ''), who = String(p.user || '');
-  if (!isEditor_(who)) throw new Error('Chỉ ' + splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ') + ' được sửa phiếu.');
+  if (!isEditor_(who)) throw new Error('Chỉ ' + editorNames_().join(' hoặc ') + ' được sửa phiếu.');
   const f = findEntry_(id);
   if (!f) throw new Error('Không tìm thấy phiếu ' + id);
   const e = p.entry || {};
@@ -1604,7 +1694,7 @@ function history_(p) {
 /** Hoàn tác một lần sửa/hủy: trả phiếu về đúng dữ liệu trước đó. */
 function undo_(p) {
   const who = String(p.user || '');
-  if (!isEditor_(who)) throw new Error('Chỉ ' + splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ') + ' được hoàn tác.');
+  if (!isEditor_(who)) throw new Error('Chỉ ' + editorNames_().join(' hoặc ') + ' được hoàn tác.');
   const sh = sheet_(SHEET.LSS);
   const r = Number(p.row);
   if (!(r >= 2) || r > sh.getLastRow()) throw new Error('Không tìm thấy dòng lịch sử.');
