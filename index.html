@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14532d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    font: 15.5px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
   button, input, select, textarea { font: inherit; color: inherit; }
   .hidden { display: none !important; }
 
@@ -40,7 +40,7 @@
   .card h3 { margin: 0 0 10px; font-size: 16px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
   label.f { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
   input.in, select.in, textarea.in { width: 100%; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 10px;
-    background: #fff; font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
+    background: #fff; font-size: 16px; outline: none; -webkit-appearance: none; appearance: none; }
   select.in { background-image: linear-gradient(45deg, transparent 50%, #888 50%), linear-gradient(135deg, #888 50%, transparent 50%);
     background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 30px; }
   input.in:focus, select.in:focus, textarea.in:focus { border-color: var(--green); }
@@ -161,6 +161,34 @@
   .addrow { display: block; width: 100%; border: 0; border-top: 1px dashed var(--line); background: #fafbf8; color: var(--green-d); font-weight: 700; padding: 10px; font-size: 15px; }
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--green-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
+  .gtabs { display: flex; gap: 4px; background: #e9ebe6; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
+  .gtabs button { flex: 1; border: 0; background: none; border-radius: 9px; padding: 8px 2px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+  .gtabs button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  table.gt { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+  table.gt th { font-size: 11.5px; color: var(--muted); font-weight: 700; padding: 6px 2px; text-align: center; border-bottom: 1.5px solid var(--line); }
+  table.gt th:first-child { text-align: left; width: 31%; }
+  table.gt td { padding: 3px 2px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.gt td.nm { font-weight: 600; padding-left: 4px; line-height: 1.2; }
+  table.gt td.nm small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  table.gt tr.g td { background: #d9ead3; font-weight: 800; font-size: 13px; padding: 6px 6px; }
+  table.gt input.pi { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 7px 3px; text-align: right; font-size: 14px; background: #fff; }
+  table.gt input.pi:focus { border-color: var(--green); outline: none; }
+  table.gt input.pi.ch { border-color: #f59e0b; background: #fff6e5; }
+  .chipsel { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chipsel button { border: 1.5px solid var(--line); background: #fff; border-radius: 99px; padding: 5px 11px; font-size: 13.5px; }
+  .chipsel button.on { background: var(--green-l); border-color: var(--green); color: var(--green-d); font-weight: 700; }
+  .mini { font-size: 12.5px; color: var(--muted); }
+  .seg2 { display: flex; gap: 6px; }
+  .seg2 button { flex: 1; border: 1.5px solid var(--line); background: #fff; border-radius: 10px; padding: 9px; font-weight: 700; font-size: 15px; }
+  .seg2 button.on.up { background: var(--green); border-color: var(--green); color: #fff; }
+  .seg2 button.on.down { background: var(--red); border-color: var(--red); color: #fff; }
+  .pv { font-size: 12.5px; }
+  .pv td { text-align: center; padding: 5px 2px; border-bottom: 1px solid var(--line); }
+  .pv td:first-child { text-align: left; font-weight: 600; }
+  .pv .o { color: var(--muted); text-decoration: line-through; display: block; font-size: 11px; }
+  .pv .n { font-weight: 700; }
+  .pv .n.up { color: var(--green-d); } .pv .n.down { color: var(--red); }
+  .card h4 { margin: 0 0 8px; font-size: 14px; }
   .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: var(--amber-l); color: var(--amber); margin-left: 4px; }
   .pre { white-space: pre-line; }
   .loglist div { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -531,7 +559,7 @@ const custObj = name => (S.data?.customers || []).find(c => c.name === name);
 const custType = name => { const c = custObj(name); return c && lists().includes(c.type) ? c.type : ''; };
 /** Túi (bán theo bịch): giá chung cho cả nhóm, lưu ở khóa "■ Tên nhóm". Chun (bán theo bao): giá từng cỡ. */
 const gk = g => '■ ' + g;
-const groupPriced = g => { const p = (S.data?.products || []).find(x => x.group === g); return !!p && String(p.unit).toLowerCase() !== 'bao'; };
+const groupPriced = g => false;   // mỗi loại túi nay là 1 mặt hàng
 /** Khóa giá của một mặt hàng: tên nhóm (túi) hoặc tên mặt hàng (chun). Khóa "■ …" giữ nguyên. */
 const priceKey = prod => { if (String(prod).startsWith('■ ')) return prod; const p = (S.data?.products || []).find(x => x.name === prod); return p && groupPriced(p.group) ? gk(p.group) : prod; };
 const keyLabel = k => String(k).replace(/^■ /, '');
@@ -1094,13 +1122,12 @@ function renderCustomer(c) {
     <label class="f" style="margin-top:0">Loại giá</label>
     <select class="in" id="cType">${type ? '' : '<option value="">— Chưa chọn (đang dùng ' + esc(useType) + ') —</option>'}${lists().map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
     <div class="note i">Ô nào sửa khác giá chung thì thành <b>giá riêng</b> của nhà này. Xóa trắng ô để quay về giá chung.</div>
-    <table class="pt" style="margin-top:8px"><tr><th></th><th>Mặt hàng</th><th>Giá/kg</th></tr>` +
+    <table class="gt" style="margin-top:8px"><tr><th style="width:auto">Mặt hàng</th><th style="width:38%">Giá/kg</th></tr>` +
     Object.keys(groups).map(g => {
       const row = (key, label, sub) => { const base = listPrice(useType, key), o = ov[key] || 0;
-        return `<tr><td></td><td>${label}${o ? '<span class="tag">riêng</span>' : ''}${o && base ? `<br><small style="color:var(--muted)">giá chung ${fmtMoney(base)}</small>` : ''}${sub ? `<br><small style="color:var(--muted)">${sub}</small>` : ''}</td>
-          <td style="width:40%"><input class="pin" data-cp="${esc(key)}" inputmode="numeric" value="${moneyIn(o || base)}" placeholder="—"></td></tr>`; };
-      if (groupPriced(g)) return `<tr class="g"><td colspan="3">${esc(g)}</td></tr>` + row(gk(g), 'Mọi cỡ ' + esc(g), esc(groups[g].map(p => p.size || p.name).join(', ')));
-      return `<tr class="g"><td colspan="3">${esc(g)}</td></tr>` + groups[g].map(p => row(p.name, esc(p.name), ''
+        return `<tr><td class="nm">${label}${o ? '<span class="tag">riêng</span>' : ''}${o && base ? `<small>giá chung ${fmtMoney(base)}</small>` : ''}${sub ? `<small>${sub}</small>` : ''}</td>
+          <td><input class="pi" data-cp="${esc(key)}" inputmode="numeric" value="${moneyIn(o || base)}" placeholder="–"></td></tr>`; };
+      return `<tr class="g"><td colspan="2">${esc(g)}</td></tr>` + groups[g].map(p => row(p.name, esc(p.name), ''
     )).join(''); }).join('') + `</table>
     <button class="btn pri" id="savePP" style="width:100%;margin-top:10px">Lưu giá cho nhà này</button></div>`;
 
@@ -1111,7 +1138,7 @@ function renderCustomer(c) {
 
   $('#cPay').onclick = () => { go('ghi'); openDraft(emptyDraft('payment', { customer: i.name })); };
   $('#cShare').onclick = () => shareText(statement(c), 'Bảng kê công nợ ' + i.name);
-  $$('[data-cp]').forEach(el => { el.oninput = () => el.classList.add('ch'); el.onblur = () => { const v = parseMoney(el.value); el.value = moneyIn(v); }; });
+  $$('[data-cp]').forEach(el => { el.onfocus = () => el.select(); el.oninput = () => el.classList.add('ch'); el.onblur = () => { const v = parseMoney(el.value); el.value = moneyIn(v); }; });
   $('#cType').onchange = async e => {
     try { await api('setCustomer', { name: i.name, type: e.target.value }); toast('Đã đổi loại giá: ' + e.target.value); await loadInit(); openCustomer(i.name); }
     catch (err) { toast(err.message); }
@@ -1132,166 +1159,199 @@ function renderCustomer(c) {
 }
 
 /* =========================================================
-   TAB GIÁ: bảng giá chung, tăng/giảm hàng loạt, loại giá từng nhà
+   TAB GIÁ: Bảng giá · Tăng/giảm · Khách hàng · Lịch sử
    ========================================================= */
-const G = { sel: new Set(), filter: '', edits: {} };
+const G = { tab: 'bang', edits: {}, editList: false, sel: new Set(), amt: 0, sign: 1, lists: null, inclOv: true, q: '' };
+const shortL = t => String(t).replace(/^Giá\s*/i, '').replace(/^sỉ/i, 'Sỉ').replace(/^lẻ/i, 'Lẻ');
 
 function renderGia() {
   const y = window.scrollY;
-  requestAnimationFrame(() => window.scrollTo(0, y));
   if (!S.data) { $('#giaBody').innerHTML = '<div class="loading"><span class="spin"></span></div>'; return; }
   const L = lists();
-  const groups = productGroups();
-  const gnames = Object.keys(groups);
-  const shown = G.filter ? [G.filter] : gnames;
-  let h = '';
-  if (!L.length) h += `<div class="errbox">Chưa có trang BangGiaChung trên Sheet. Tải lại app sau ít phút.</div>`;
-
-  h += `<div class="card"><h3>Bảng giá chung (đ/kg)</h3>
-    <div class="chips"><button data-gf="" class="${G.filter ? '' : 'on'}">Tất cả</button>${gnames.map(g => `<button data-gf="${esc(g)}" class="${G.filter === g ? 'on' : ''}">${esc(g)}</button>`).join('')}</div>
-    <label class="chk" style="margin-top:0"><input type="checkbox" id="selAll"> Chọn tất cả mặt hàng đang hiện</label>` +
-    shown.map(g => {
-      const inputs = key => `<div class="grid" style="--n:${L.length}">` + L.map(t => { const k = key + '|' + t; const v = k in G.edits ? G.edits[k] : listPrice(t, key);
-        return `<div><label>${esc(t)}</label><input class="pin${k in G.edits ? ' ch' : ''}" data-lp="${esc(k)}" inputmode="numeric" value="${moneyIn(v)}" placeholder="—"></div>`; }).join('') + `</div>`;
-      if (groupPriced(g)) {
-        // Túi: một giá cho cả nhóm
-        return `<div class="pgrp"><div class="gh" style="flex-wrap:wrap"><input type="checkbox" data-sp="${esc(gk(g))}" ${G.sel.has(gk(g)) ? 'checked' : ''}> ${esc(g)}
-            <small style="font-weight:500;color:var(--muted)">· giá chung mọi cỡ</small><div style="flex-basis:100%">${inputs(gk(g))}</div></div>` +
-          groups[g].map(p => `<div class="pr" style="padding:6px 10px"><div class="top"><b style="font-weight:500">${esc(p.name)}</b>
-            <small style="color:var(--muted)">${p.kgStd ? p.kgStd + 'kg/' + esc(p.unit) : ''}</small>
-            <button class="rm" data-rm="${esc(p.name)}" aria-label="Xóa">－</button></div></div>`).join('') +
-          `<button class="addrow" data-add="${esc(g)}">＋ Thêm cỡ ${esc(g)}</button></div>`;
-      }
-      const all = groups[g].length && groups[g].every(p => G.sel.has(p.name));
-      return `<div class="pgrp"><div class="gh"><input type="checkbox" data-sg="${esc(g)}" ${all ? 'checked' : ''}> ${esc(g)} <small style="font-weight:500;color:var(--muted)">(${groups[g].length})</small></div>` +
-        groups[g].map(p => `<div class="pr"><div class="top"><input type="checkbox" data-sp="${esc(p.name)}" ${G.sel.has(p.name) ? 'checked' : ''}><b>${esc(p.name)}</b>
-            <button class="rm" data-rm="${esc(p.name)}" aria-label="Xóa">－</button></div>
-          <div class="grid" style="--n:${L.length}">` +
-          L.map(t => { const k = p.name + '|' + t; const v = k in G.edits ? G.edits[k] : listPrice(t, p.name);
-            return `<div><label>${esc(t)}</label><input class="pin${k in G.edits ? ' ch' : ''}" data-lp="${esc(k)}" inputmode="numeric" value="${moneyIn(v)}" placeholder="—"></div>`; }).join('') +
-          `</div></div>`).join('') +
-        `<button class="addrow" data-add="${esc(g)}">＋ Thêm cỡ ${esc(g)}</button></div>`;
-    }).join('') + `
-    <button class="btn" id="addGroup" style="width:100%;margin-top:10px">＋ Thêm nhóm hàng mới</button>
-    <button class="btn pri" id="saveLP" style="width:100%;margin-top:10px" ${Object.keys(G.edits).length ? '' : 'disabled'}>Lưu giá đã sửa (${Object.keys(G.edits).length})</button></div>`;
-
-  h += `<div class="card" id="adjBox"><h3>Tăng / giảm giá hàng loạt</h3>
-    <div style="font-size:15px">Đã chọn <b>${G.sel.size}</b> mục${G.sel.size ? ': ' + esc([...G.sel].slice(0, 6).map(keyLabel).join(', ')) + (G.sel.size > 6 ? '…' : '') : ' – tích ô bên trái ở bảng trên'}</div>
-    <label class="f">Số tiền mỗi kg</label>
-    <input class="in" id="adjAmt" inputmode="numeric" placeholder="vd: 3.000">
-    <div style="margin-top:6px">${L.map(t => `<label class="chk" style="margin-top:6px"><input type="checkbox" data-al="${esc(t)}" checked> Áp cho ${esc(t)}</label>`).join('')}
-    <label class="chk" style="margin-top:6px"><input type="checkbox" id="adjOv" checked> Áp cả giá riêng của từng nhà</label></div>
-    <div class="row" style="margin-top:12px"><button class="btn red" id="adjDown">－ Giảm giá</button><button class="btn pri" id="adjUp">＋ Tăng giá</button></div>
-    <div class="note i">Chỉ áp cho các đơn ghi từ lúc này trở đi. Đơn cũ giữ nguyên giá cũ.</div></div>`;
-
-  const cs = S.data.customers || [];
-  h += `<div class="card"><h3>Khách hàng & loại giá (${cs.length})</h3>
-    <button class="btn" id="addCust" style="width:100%;margin-bottom:8px">＋ Thêm khách mới</button>
-    <input class="in" id="custQ" placeholder="🔍 Tìm nhà…" style="margin-bottom:6px">
-    <table class="pt" id="custTypes">${cs.map(c => `<tr data-row="${esc(norm(c.name))}"><td>${esc(c.name)}</td><td style="width:46%"><select class="in" style="padding:7px 26px 7px 8px;font-size:15px" data-ct="${esc(c.name)}">
-      ${lists().includes(c.type) ? '' : '<option value="">— chọn —</option>'}${L.map(t => `<option${t === c.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table></div>`;
-
-  h += `<div class="card"><h3>Lịch sử đổi giá</h3><div class="loglist" id="plog"><div class="loading"><span class="spin"></span></div></div></div>`;
-  if (G.sel.size) h += `<button class="selbar" id="selBar">Đã chọn ${G.sel.size} mục → Tăng / giảm giá</button>`;
+  if (!G.lists) G.lists = new Set(L);
+  const tabs = [['bang', 'Bảng giá'], ['dieu', 'Tăng / giảm'], ['khach', 'Khách hàng'], ['ls', 'Lịch sử']];
+  let h = `<div class="gtabs">${tabs.map(([k, t]) => `<button data-gt="${k}" class="${G.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  if (G.tab === 'bang') h += giaBang(L);
+  if (G.tab === 'dieu') h += giaDieu(L);
+  if (G.tab === 'khach') h += giaKhach(L);
+  if (G.tab === 'ls') h += `<div class="card"><h4>Lịch sử đổi giá</h4><div class="loglist" id="plog"><div class="loading"><span class="spin"></span></div></div></div>`;
   $('#giaBody').innerHTML = h;
-  bindGia(groups, shown);
-  const sb = $('#selBar'); if (sb) sb.onclick = () => { $('#adjBox').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('#adjAmt').focus(), 400); };
-  api('priceLog', { limit: 40 }).then(r => {
-    const el = $('#plog'); if (!el) return;
-    el.innerHTML = r.log.length ? r.log.map(x => `<div><b>${esc(x.product)}</b> · ${esc(x.target)}: ${x.old ? fmtMoney(x.old) : '—'} → ${x.price ? fmtMoney(x.price) : '(bỏ)'}
-      <small>${esc(x.time)} · ${esc(x.kind)}${x.user ? ' · ' + esc(x.user) : ''}</small></div>`).join('') : '<div style="color:var(--muted)">Chưa có thay đổi nào.</div>';
-  }).catch(() => {});
+  $$('[data-gt]').forEach(b => b.onclick = () => { G.tab = b.dataset.gt; renderGia(); window.scrollTo(0, 0); });
+  if (G.tab === 'bang') bindBang();
+  if (G.tab === 'dieu') bindDieu();
+  if (G.tab === 'khach') bindKhach();
+  if (G.tab === 'ls') loadLog();
+  requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
-function bindGia(groups, shown) {
-  $$('[data-gf]').forEach(b => b.onclick = () => { G.filter = b.dataset.gf; renderGia(); });
-  $$('[data-sp]').forEach(c => c.onchange = () => { c.checked ? G.sel.add(c.dataset.sp) : G.sel.delete(c.dataset.sp); renderGia(); });
-  $$('[data-sg]').forEach(c => c.onchange = () => { groups[c.dataset.sg].forEach(p => c.checked ? G.sel.add(p.name) : G.sel.delete(p.name)); renderGia(); });
-  const selKeys = g => groupPriced(g) ? [gk(g)] : groups[g].map(p => p.name);
-  $('#selAll').checked = shown.every(g => selKeys(g).every(k => G.sel.has(k)));
-  $('#selAll').onchange = e => { shown.forEach(g => selKeys(g).forEach(k => e.target.checked ? G.sel.add(k) : G.sel.delete(k))); renderGia(); };
+/* ---- Bảng giá: mỗi mặt hàng 1 dòng, 4 cột giá ---- */
+function giaBang(L) {
+  const groups = productGroups();
+  const n = Object.keys(G.edits).length;
+  let h = `<div class="card" style="padding:10px 8px">
+    <div class="mini" style="padding:0 4px 6px">Giá tính theo kg. Bấm vào ô để sửa, sửa xong bấm <b>Lưu</b>.</div>
+    <table class="gt"><tr><th>Mặt hàng</th>${L.map(t => `<th>${esc(shortL(t))}</th>`).join('')}${G.editList ? '<th style="width:34px"></th>' : ''}</tr>`;
+  Object.keys(groups).forEach(g => {
+    h += `<tr class="g"><td colspan="${L.length + 1 + (G.editList ? 1 : 0)}">${esc(g)}</td></tr>`;
+    groups[g].forEach(p => {
+      const sub = p.kgStd ? `${p.kgStd}kg/${esc(p.unit)}` : '';
+      h += `<tr><td class="nm">${esc(p.name)}${sub ? `<small>${sub}</small>` : ''}</td>` +
+        L.map(t => { const k = p.name + '|' + t; const v = k in G.edits ? G.edits[k] : listPrice(t, p.name);
+          return `<td><input class="pi${k in G.edits ? ' ch' : ''}" data-lp="${esc(k)}" inputmode="numeric" value="${moneyIn(v)}" placeholder="–"></td>`; }).join('') +
+        (G.editList ? `<td><button class="rm" style="width:28px;height:28px;font-size:17px" data-rm="${esc(p.name)}">－</button></td>` : '') + '</tr>';
+    });
+    if (G.editList) h += `<tr><td colspan="${L.length + 2}"><button class="addrow" style="border:0;padding:7px" data-add="${esc(g)}">＋ Thêm vào nhóm ${esc(g)}</button></td></tr>`;
+  });
+  h += `</table>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:0 4px">
+      <button class="btn ghost" id="toggleList" style="font-size:13.5px">${G.editList ? '✓ Xong sửa danh sách' : '✏️ Sửa danh sách mặt hàng'}</button>
+      ${G.editList ? '<button class="btn sm" id="addGroup">＋ Nhóm mới</button>' : ''}
+    </div></div>`;
+  if (n) h += `<button class="selbar" id="saveLP">💾 Lưu ${n} giá đã sửa</button>`;
+  return h;
+}
+
+function bindBang() {
   $$('[data-lp]').forEach(el => {
+    el.onfocus = () => el.select();
     el.oninput = () => {
-      const [prod, t] = el.dataset.lp.split('|'); const v = parseMoney(el.value);  // prod có thể là "■ nhóm"
+      const [prod, t] = el.dataset.lp.split('|'); const v = parseMoney(el.value);
+      const had = Object.keys(G.edits).length;
       if (v === listPrice(t, prod)) delete G.edits[el.dataset.lp]; else G.edits[el.dataset.lp] = v;
       el.classList.toggle('ch', el.dataset.lp in G.edits);
-      const b = $('#saveLP'); b.disabled = !Object.keys(G.edits).length; b.textContent = `Lưu giá đã sửa (${Object.keys(G.edits).length})`;
+      const n = Object.keys(G.edits).length;
+      let bar = $('#saveLP');
+      if (n && !bar) { bar = document.createElement('button'); bar.className = 'selbar'; bar.id = 'saveLP'; $('#giaBody').appendChild(bar); bar.onclick = saveLP; }
+      if (bar) { if (n) bar.textContent = `💾 Lưu ${n} giá đã sửa`; else bar.remove(); }
+      if (!had && n) bar.onclick = saveLP;
     };
     el.onblur = () => { el.value = moneyIn(parseMoney(el.value)); };
   });
+  const sb = $('#saveLP'); if (sb) sb.onclick = saveLP;
+  $('#toggleList').onclick = () => { G.editList = !G.editList; renderGia(); };
   $$('[data-rm]').forEach(b => b.onclick = async () => {
     const name = b.dataset.rm;
-    const ok = await confirmBox('Xóa ' + name + '?', 'Mặt hàng sẽ không hiện trong bảng giá và khi ghi đơn nữa. Các đơn cũ đã ghi vẫn giữ nguyên.', 'Xóa', true);
+    const ok = await confirmBox('Xóa ' + name + '?', 'Mặt hàng sẽ không hiện trong bảng giá và khi ghi đơn nữa. Các đơn cũ vẫn giữ nguyên.', 'Xóa', true);
     if (!ok) return;
-    try { await api('removeProduct', { name, user: S.user }); G.sel.delete(name); await loadInit(); toast('Đã xóa ' + name + '.'); renderGia(); }
-    catch (e) { toast(e.message); }
+    try { await api('removeProduct', { name, user: S.user }); await loadInit(); toast('Đã xóa ' + name + '.'); renderGia(); } catch (e) { toast(e.message); }
   });
-  const addForm = (group) => {
-    const tpl = group ? (productGroups()[group] || [])[0] : null;
-    const isChun = (group || '').toLowerCase().startsWith('chun');
-    openSheet(`<h2>${group ? 'Thêm cỡ ' + esc(group) : 'Thêm nhóm hàng mới'}</h2>
-      ${group ? '' : `<label class="f">Tên nhóm (vd: Túi hột xoài)</label><input class="in" id="npGroup">
-        <div class="row"><div><label class="f">Đơn vị</label><select class="in" id="npUnit"><option>bịch</option><option>bao</option></select></div>
-        <div><label class="f">Kg mỗi đơn vị</label><input class="in" id="npKg" inputmode="decimal" placeholder="để trống nếu cân từng bao"></div></div>`}
-      <label class="f">Cỡ ${isChun ? '(vd: 5P, 5,5P)' : '(vd: 27x37)'}</label><input class="in" id="npSize" autocomplete="off">
-      ${tpl ? `<div class="note i">Đơn vị: ${esc(tpl.unit)}${tpl.kgStd ? ' · 1 ' + esc(tpl.unit) + ' = ' + tpl.kgStd + 'kg' : ' · cân từng bao'}</div>` : ''}
-      <div class="grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
-        ${lists().map(t => `<div><label class="f">${esc(t)}</label><input class="in" data-np="${esc(t)}" inputmode="numeric" placeholder="—"></div>`).join('')}</div>
-      <div class="row" style="margin-top:14px"><button class="btn" id="npCancel">Thôi</button><button class="btn pri" id="npSave">Thêm</button></div>`);
-    $('#npCancel').onclick = closeSheet;
-    $$('[data-np]').forEach(el => el.onblur = () => { el.value = moneyIn(parseMoney(el.value)); });
-    $('#npSave').onclick = async () => {
-      const g = group || $('#npGroup').value.trim();
-      const size = $('#npSize').value.trim();
-      if (!g || !size) { toast('Nhập đủ tên nhóm và cỡ.'); return; }
-      const prices = {}; $$('[data-np]').forEach(el => { const v = parseMoney(el.value); if (v) prices[el.dataset.np] = v; });
-      const payload = { group: g, size, prices, user: S.user };
-      if (!group) { payload.unit = $('#npUnit').value; payload.kgStd = parseKg($('#npKg').value) || ''; }
-      try { const r = await api('addProduct', payload); closeSheet(); await loadInit(); toast('Đã thêm ' + r.name + '.'); renderGia(); }
-      catch (e) { toast(e.message); }
-    };
-  };
-  $$('[data-add]').forEach(b => b.onclick = () => addForm(b.dataset.add));
-  $('#addGroup').onclick = () => addForm('');
-  $('#saveLP').onclick = async () => {
-    const changes = Object.keys(G.edits).map(k => { const [product, list] = k.split('|'); return { product, list, price: G.edits[k] }; });
-    try { const r = await api('setListPrices', { changes, user: S.user }); G.edits = {}; await loadInit(); toast('Đã lưu ' + r.changed + ' giá.'); renderGia(); }
+  $$('[data-add]').forEach(b => b.onclick = () => addProductForm(b.dataset.add));
+  const ag = $('#addGroup'); if (ag) ag.onclick = () => addProductForm('');
+}
+
+async function saveLP() {
+  const changes = Object.keys(G.edits).map(k => { const [product, list] = k.split('|'); return { product, list, price: G.edits[k] }; });
+  const bar = $('#saveLP'); if (bar) { bar.disabled = true; bar.textContent = 'Đang lưu…'; }
+  try { const r = await api('setListPrices', { changes, user: S.user }); G.edits = {}; await loadInit(); toast('Đã lưu ' + r.changed + ' giá.'); renderGia(); }
+  catch (e) { toast(e.message); if (bar) { bar.disabled = false; bar.textContent = '💾 Thử lưu lại'; } }
+}
+
+function addProductForm(group) {
+  const tpl = group ? (productGroups()[group] || [])[0] : null;
+  const isChun = (group || '').toLowerCase().startsWith('chun');
+  openSheet(`<h2 style="font-size:18px">${group ? 'Thêm vào nhóm ' + esc(group) : 'Thêm nhóm hàng mới'}</h2>
+    ${group ? '' : `<label class="f">Tên nhóm (vd: Túi, Chun, Dây buộc)</label><input class="in" id="npGroup">`}
+    <label class="f">${isChun ? 'Cỡ (vd: 5P)' : 'Tên mặt hàng (vd: Túi hột xoài)'}</label><input class="in" id="npSize" autocomplete="off">
+    <div class="row"><div><label class="f">Đơn vị</label><select class="in" id="npUnit"><option${tpl && tpl.unit === 'bịch' ? ' selected' : ''}>bịch</option><option${tpl && tpl.unit === 'bao' ? ' selected' : ''}>bao</option></select></div>
+      <div><label class="f">Kg mỗi đơn vị</label><input class="in" id="npKg" inputmode="decimal" value="${tpl && tpl.kgStd ? tpl.kgStd : ''}" placeholder="trống = cân từng bao"></div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
+      ${lists().map(t => `<div><label class="f">${esc(t)}</label><input class="in" data-np="${esc(t)}" inputmode="numeric" placeholder="–"></div>`).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="npCancel">Thôi</button><button class="btn pri" id="npSave">Thêm</button></div>`);
+  $('#npCancel').onclick = closeSheet;
+  $$('[data-np]').forEach(el => el.onblur = () => { el.value = moneyIn(parseMoney(el.value)); });
+  $('#npSave').onclick = async () => {
+    const g = group || $('#npGroup').value.trim();
+    let size = $('#npSize').value.trim();
+    if (!g || !size) { toast('Nhập đủ thông tin.'); return; }
+    // nhóm Chun: tên = "Chun 5P"; nhóm khác: nhập tên đầy đủ
+    const prices = {}; $$('[data-np]').forEach(el => { const v = parseMoney(el.value); if (v) prices[el.dataset.np] = v; });
+    const payload = { group: g, size, prices, user: S.user, unit: $('#npUnit').value, kgStd: parseKg($('#npKg').value) || '' };
+    if (!isChun) payload.fullName = size;
+    try { const r = await api('addProduct', payload); closeSheet(); await loadInit(); toast('Đã thêm ' + r.name + '.'); renderGia(); }
     catch (e) { toast(e.message); }
   };
-  const adj = async sign => {
-    const amt = parseMoney($('#adjAmt').value);
-    const L = $$('[data-al]').filter(c => c.checked).map(c => c.dataset.al);
-    const inclOv = $('#adjOv').checked;
-    if (!G.sel.size) { toast('Tích chọn mặt hàng ở bảng giá trước.'); return; }
-    if (!amt) { toast('Nhập số tiền tăng/giảm mỗi kg.'); return; }
-    if (!L.length && !inclOv) { toast('Chọn ít nhất một loại giá.'); return; }
-    const delta = sign * amt;
-    const lines = [];
+}
+
+/* ---- Tăng / giảm: chọn hàng → chọn số tiền → xem trước → áp dụng ---- */
+function giaDieu(L) {
+  const groups = productGroups();
+  const delta = G.sign * G.amt;
+  let h = `<div class="card"><h4>① Chọn mặt hàng</h4>`;
+  Object.keys(groups).forEach(g => {
+    const all = groups[g].every(p => G.sel.has(p.name));
+    h += `<div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0 5px"><b style="font-size:13.5px">${esc(g)}</b>
+      <button class="btn sm" style="padding:4px 10px;font-size:12.5px" data-selg="${esc(g)}">${all ? 'Bỏ chọn cả nhóm' : 'Chọn cả nhóm'}</button></div>
+      <div class="chipsel">${groups[g].map(p => `<button data-selp="${esc(p.name)}" class="${G.sel.has(p.name) ? 'on' : ''}">${esc(g.toLowerCase() === 'chun' ? p.name.replace(/^Chun\s*/i, '') : p.name)}</button>`).join('')}</div>`;
+  });
+  h += `</div><div class="card"><h4>② Tăng hay giảm, bao nhiêu mỗi kg</h4>
+    <div class="seg2"><button data-sign="1" class="up ${G.sign > 0 ? 'on' : ''}">＋ Tăng</button><button data-sign="-1" class="down ${G.sign < 0 ? 'on' : ''}">－ Giảm</button></div>
+    <div class="chipsel" style="margin-top:10px">${[500, 1000, 2000, 3000, 5000].map(v => `<button data-amt="${v}" class="${G.amt === v ? 'on' : ''}">${fmtNum(v)}đ</button>`).join('')}</div>
+    <input class="in" id="adjAmt" inputmode="numeric" placeholder="hoặc gõ số khác" value="${G.amt && ![500, 1000, 2000, 3000, 5000].includes(G.amt) ? moneyIn(G.amt) : ''}" style="margin-top:8px">
+    <h4 style="margin-top:12px">③ Áp cho loại giá</h4>
+    <div class="chipsel">${L.map(t => `<button data-al="${esc(t)}" class="${G.lists.has(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    <label class="chk" style="font-size:13.5px"><input type="checkbox" id="adjOv" ${G.inclOv ? 'checked' : ''}> Áp cả giá riêng của từng nhà</label></div>`;
+
+  // Xem trước
+  const sel = [...G.sel], useL = L.filter(t => G.lists.has(t));
+  if (sel.length && G.amt && useL.length) {
     let nOv = 0;
-    [...G.sel].forEach(prod => {
-      const parts = L.map(t => { const o = listPrice(t, prod); return o ? `${t} ${fmtNum(o)}→${fmtNum(o + delta)}` : ''; }).filter(Boolean);
-      if (parts.length) lines.push(`• ${keyLabel(prod)}: ${parts.join(', ')}`);
-      if (inclOv) Object.keys(S.data.overrides || {}).forEach(c => { if ((S.data.overrides[c] || {})[prod]) nOv++; });
-    });
-    const text = (lines.length ? lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n… và ${lines.length - 12} mặt hàng khác` : '') : 'Các mặt hàng đã chọn chưa có giá chung.') +
-      (inclOv ? `\n\n${nOv} giá riêng của các nhà cũng ${sign > 0 ? 'tăng' : 'giảm'} ${fmtNum(amt)}đ.` : '') + '\n\nĐơn cũ giữ nguyên giá.';
-    const ok = await confirmBox(`${sign > 0 ? 'Tăng' : 'Giảm'} ${fmtNum(amt)}đ/kg?`, text, sign > 0 ? 'Tăng giá' : 'Giảm giá', sign < 0);
+    if (G.inclOv) Object.keys(S.data.overrides || {}).forEach(c => sel.forEach(p => { if ((S.data.overrides[c] || {})[p]) nOv++; }));
+    h += `<div class="card"><h4>Xem trước giá mới</h4><table class="pv" style="width:100%;border-collapse:collapse"><tr><td></td>${useL.map(t => `<td class="mini">${esc(shortL(t))}</td>`).join('')}</tr>` +
+      sel.map(p => `<tr><td>${esc(p)}</td>${useL.map(t => { const o = listPrice(t, p);
+        return `<td>${o ? `<span class="o">${fmtNum(o)}</span><span class="n ${delta > 0 ? 'up' : 'down'}">${fmtNum(o + delta)}</span>` : '<span class="mini">–</span>'}</td>`; }).join('')}</tr>`).join('') +
+      `</table>${nOv ? `<div class="mini" style="margin-top:6px">+ ${nOv} giá riêng của các nhà cũng ${delta > 0 ? 'tăng' : 'giảm'} ${fmtNum(G.amt)}đ.</div>` : ''}
+      <div class="mini">Chỉ áp cho đơn ghi từ bây giờ. Đơn cũ giữ nguyên giá.</div>
+      <button class="btn ${delta > 0 ? 'pri' : 'red'} big" id="adjGo" style="margin-top:10px;font-size:16px">${delta > 0 ? 'Tăng' : 'Giảm'} ${fmtNum(G.amt)}đ/kg cho ${sel.length} mặt hàng</button></div>`;
+  } else {
+    h += `<div class="card mini" style="text-align:center">Chọn mặt hàng, số tiền và loại giá để xem trước giá mới.</div>`;
+  }
+  return h;
+}
+
+function bindDieu() {
+  const groups = productGroups();
+  $$('[data-selp]').forEach(b => b.onclick = () => { const n = b.dataset.selp; G.sel.has(n) ? G.sel.delete(n) : G.sel.add(n); renderGia(); });
+  $$('[data-selg]').forEach(b => b.onclick = () => { const ps = groups[b.dataset.selg]; const all = ps.every(p => G.sel.has(p.name)); ps.forEach(p => all ? G.sel.delete(p.name) : G.sel.add(p.name)); renderGia(); });
+  $$('[data-sign]').forEach(b => b.onclick = () => { G.sign = +b.dataset.sign; renderGia(); });
+  $$('[data-amt]').forEach(b => b.onclick = () => { G.amt = +b.dataset.amt; renderGia(); });
+  $('#adjAmt').onchange = e => { G.amt = parseMoney(e.target.value); renderGia(); };
+  $$('[data-al]').forEach(b => b.onclick = () => { const t = b.dataset.al; G.lists.has(t) ? G.lists.delete(t) : G.lists.add(t); renderGia(); });
+  $('#adjOv').onchange = e => { G.inclOv = e.target.checked; renderGia(); };
+  const go = $('#adjGo');
+  if (go) go.onclick = async () => {
+    const delta = G.sign * G.amt;
+    const ok = await confirmBox(`${delta > 0 ? 'Tăng' : 'Giảm'} ${fmtNum(G.amt)}đ/kg?`, `Áp cho ${G.sel.size} mặt hàng, ${[...G.lists].join(', ')}${G.inclOv ? ' và giá riêng của từng nhà' : ''}.`, 'Đồng ý', delta < 0);
     if (!ok) return;
+    go.disabled = true; go.innerHTML = '<span class="spin"></span>';
     try {
-      const r = await api('adjustPrices', { products: [...G.sel], lists: L, delta, includeOverrides: inclOv, user: S.user });
-      await loadInit(); toast(`Đã đổi ${r.changed} giá${r.skipped ? ` (bỏ qua ${r.skipped} giá vì sẽ xuống dưới 0)` : ''}.`, 4500); renderGia();
-    } catch (e) { toast(e.message); }
+      const r = await api('adjustPrices', { products: [...G.sel], lists: [...G.lists], delta, includeOverrides: G.inclOv, user: S.user });
+      await loadInit(); G.sel.clear(); G.amt = 0;
+      toast(`Đã đổi ${r.changed} giá${r.skipped ? ` (bỏ qua ${r.skipped} giá vì sẽ xuống dưới 0)` : ''}.`, 4500);
+      G.tab = 'bang'; renderGia();
+    } catch (e) { toast(e.message); renderGia(); }
   };
-  $('#adjUp').onclick = () => adj(1);
-  $('#adjDown').onclick = () => adj(-1);
-  $('#adjAmt').onblur = e => { e.target.value = moneyIn(parseMoney(e.target.value)); };
+}
+
+/* ---- Khách hàng & loại giá ---- */
+function giaKhach(L) {
+  const cs = S.data.customers || [];
+  const q = norm(G.q);
+  return `<div class="card" style="padding:10px">
+    <div class="row" style="gap:6px"><input class="in" id="custQ" placeholder="🔍 Tìm nhà…" value="${esc(G.q)}" style="font-size:15px;padding:9px 10px"><button class="btn pri sm" id="addCust" style="flex:0 0 auto">＋ Khách mới</button></div>
+    <table class="gt" style="margin-top:8px"><tr><th>Khách (${cs.length})</th><th style="width:44%">Loại giá</th></tr>
+    ${cs.filter(c => !q || norm(c.name).includes(q)).map(c => `<tr><td class="nm">${esc(c.name)}</td><td><select class="in" style="padding:6px 24px 6px 8px;font-size:14px" data-ct="${esc(c.name)}">
+      ${L.includes(c.type) ? '' : '<option value="">— chọn —</option>'}${L.map(t => `<option${t === c.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table>
+    <div class="mini" style="margin-top:8px">Muốn đặt giá riêng cho một nhà: vào <b>Sổ nợ</b> → bấm vào nhà đó.</div></div>`;
+}
+
+function bindKhach() {
   $$('[data-ct]').forEach(sel => sel.onchange = async () => {
     try { await api('setCustomer', { name: sel.dataset.ct, type: sel.value }); await loadInit(); toast(sel.dataset.ct + ': ' + sel.value); }
     catch (e) { toast(e.message); }
   });
-  $('#custQ').oninput = e => { const q = norm(e.target.value); $$('#custTypes tr').forEach(tr => tr.classList.toggle('hidden', !!q && !tr.dataset.row.includes(q))); };
+  $('#custQ').oninput = e => { G.q = e.target.value; const pos = e.target.selectionStart; renderGia(); const n = $('#custQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (er) {} };
   $('#addCust').onclick = () => {
-    openSheet(`<h2>Thêm khách mới</h2>
+    openSheet(`<h2 style="font-size:18px">Thêm khách mới</h2>
       <label class="f">Tên khách (thống nhất một tên cho mỗi nhà)</label><input class="in" id="ncName">
       <label class="f">Loại giá</label><select class="in" id="ncType">${lists().map(t => `<option>${esc(t)}</option>`).join('')}</select>
       <label class="f">SĐT</label><input class="in" id="ncPhone" inputmode="tel">
@@ -1310,6 +1370,14 @@ function bindGia(groups, shown) {
       } catch (e) { toast(e.message); }
     };
   };
+}
+
+function loadLog() {
+  api('priceLog', { limit: 60 }).then(r => {
+    const el = $('#plog'); if (!el) return;
+    el.innerHTML = r.log.length ? r.log.map(x => `<div><b>${esc(keyLabel(x.product))}</b> · ${esc(x.target)}${x.old || x.price ? `: ${x.old ? fmtMoney(x.old) : '–'} → ${x.price ? fmtMoney(x.price) : '(bỏ)'}` : ''}
+      <small>${esc(x.time)} · ${esc(x.kind)}${x.user ? ' · ' + esc(x.user) : ''}</small></div>`).join('') : '<div class="mini">Chưa có thay đổi nào.</div>';
+  }).catch(e => { const el = $('#plog'); if (el) el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
 
 function statement(c) {

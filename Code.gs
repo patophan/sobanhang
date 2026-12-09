@@ -65,15 +65,12 @@ function setup() {
   const sp = ss.getSheetByName(SHEET.SP);
   if (sp.getLastRow() < 2) {
     const rows = [];
-    const sizes = ['30x42', '32x40'];
     const tui = [['Túi kính', 10, 'túi bóng kính'], ['Túi 3 lớp', 10, 'túi ba lớp'], ['Túi mờ', 10, ''],
                  ['Túi PE', 30, 'túi pê'], ['Túi zip', 30, 'túi zíp, túi dip'], ['Túi đóng đơn', 25, 'túi đóng hàng']];
     tui.forEach(function (t) {
-      sizes.forEach(function (s) {
-        const spoken = s.replace('x', ' ') + ', ' + s.replace('x', ' nhân ');
-        rows.push([t[0] + ' ' + s, t[0], s, 'bịch', t[1], (t[2] ? t[2] + ' ' + s + ', ' : '') + spoken, 'Có']);
-      });
+      rows.push([t[0], 'Túi', '', 'bịch', t[1], (t[2] ? t[2] + ', ' : '') + t[0].toLowerCase() + ' mọi cỡ (vd ' + t[0].toLowerCase() + ' 30 42)', 'Có']);
     });
+    PropertiesService.getScriptProperties().setProperty('bagsCollapsed', '1');
     const chun = [['1P', '1 phân'], ['1,5P', '1 phân rưỡi, 1 rưỡi, 1.5P'], ['2P', '2 phân'], ['2,5P', '2 phân rưỡi, 2 rưỡi, 2.5P'],
                   ['3P', '3 phân'], ['3,5P', '3 phân rưỡi, 3 rưỡi, 3.5P'], ['4P', '4 phân'], ['4,5P', '4 phân rưỡi, 4 rưỡi, 4.5P']];
     chun.forEach(function (c) { rows.push(['Chun ' + c[0], 'Chun', c[0], 'bao', '', 'chun ' + c[1], 'Có']); });
@@ -254,7 +251,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v4') return;
+  if (cache.get('schema') === 'v5') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -271,8 +268,8 @@ function ensureSchema_() {
     const t = String(r[KH.LOAI] || '').trim();
     if (LIST_RENAME[t]) kh.getRange(i + 2, KH.LOAI + 1).setValue(LIST_RENAME[t]);
   });
+  collapseBags_();
   dongBoBangGia();
-  migrateOverridesToGroups_();
   if (isNewBgc) {
     const b = ss.getSheetByName(SHEET.BGC);
     b.getRange('B2:Z').setNumberFormat('#,##0');
@@ -281,7 +278,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v4', 21600);
+  cache.put('schema', 'v5', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -315,10 +312,53 @@ function dongBoBangGia() {
 
 /** Nhóm tính giá chung cho mọi cỡ: các nhóm bán theo bịch (túi). Chun (bán theo bao) tính giá từng cỡ. */
 function groupKey_(g) { return GROUP_MARK + g; }
-function groupPricedMap_() {
-  const m = {};
-  readProducts_().forEach(function (p) { if (!(p.group in m)) m[p.group] = String(p.unit).toLowerCase() !== 'bao'; });
-  return m;
+function groupPricedMap_() { return {}; }   // (bản cũ) nay mỗi loại túi là 1 mặt hàng, không còn giá theo nhóm
+
+/** Một lần: bỏ kích cỡ túi. Mỗi nhóm túi (Túi kính 30x42, 32x40…) gộp thành 1 mặt hàng "Túi kính" thuộc nhóm "Túi".
+ *  Giá ở dòng ■ nhóm và giá riêng theo nhóm được giữ nguyên. Các cỡ cũ chỉ bị ẩn, đơn cũ không đổi. */
+function collapseBags_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('bagsCollapsed')) return;
+  const sp = sheet_(SHEET.SP);
+  const all = rows_(SHEET.SP);
+  const groups = {}, order = [];
+  all.forEach(function (r, i) {
+    const g = String(r[SP.NHOM]).trim(), unit = String(r[SP.DV]).trim().toLowerCase();
+    if (!g || unit === 'bao' || g === 'Túi') return;
+    const active = String(r[SP.BAN]).trim().toLowerCase() !== 'không';
+    if (!groups[g]) { groups[g] = { kg: r[SP.KG], sizes: [], rows: [], alias: '' }; order.push(g); }
+    groups[g].rows.push(i);
+    if (active) groups[g].sizes.push(String(r[SP.CO]).trim());
+  });
+  const keep = order.filter(function (g) { return groups[g].sizes.length; });
+  keep.forEach(function (g) { groups[g].rows.forEach(function (i) { sp.getRange(i + 2, SP.BAN + 1).setValue('Không'); }); });
+  if (keep.length) {
+    const known = all.map(function (r) { return String(r[SP.TEN]).trim(); });
+    const rows = keep.filter(function (g) { return known.indexOf(g) < 0; }).map(function (g) {
+      const lg = g.toLowerCase();
+      return [g, 'Túi', '', 'bịch', groups[g].kg, lg + ' mọi cỡ (vd ' + groups[g].sizes.slice(0, 3).map(function (z) { return lg + ' ' + z.replace(/x/i, ' '); }).join(', ') + ')', 'Có'];
+    });
+    if (rows.length) { sp.insertRowsBefore(2, rows.length); sp.getRange(2, 1, rows.length, 7).setValues(rows); }
+    // BangGiaChung: dòng "■ Túi kính" → "Túi kính" (giữ giá)
+    const bgc = sheet_(SHEET.BGC);
+    if (bgc && bgc.getLastRow() > 1) {
+      const col = bgc.getRange(2, 1, bgc.getLastRow() - 1, 1).getValues();
+      col.forEach(function (r, i) {
+        const n = String(r[0]).trim();
+        if (n.indexOf(GROUP_MARK.trim()) === 0 && keep.indexOf(n.replace(GROUP_MARK.trim(), '').trim()) >= 0) bgc.getRange(i + 2, 1).setValue(n.replace(GROUP_MARK.trim(), '').trim());
+      });
+    }
+    // GiaRieng: cột "■ Túi kính" → "Túi kính"
+    const gr = sheet_(SHEET.GR);
+    if (gr && gr.getLastColumn() > 1) {
+      const head = gr.getRange(1, 1, 1, gr.getLastColumn()).getValues()[0];
+      head.forEach(function (h, j) {
+        const n = String(h).trim();
+        if (n.indexOf(GROUP_MARK.trim()) === 0 && keep.indexOf(n.replace(GROUP_MARK.trim(), '').trim()) >= 0) gr.getRange(1, j + 1).setValue(n.replace(GROUP_MARK.trim(), '').trim());
+      });
+    }
+  }
+  props.setProperty('bagsCollapsed', '1');
 }
 
 /** Giá riêng cũ đặt theo từng cỡ túi → chuyển lên giá riêng của cả nhóm. */
@@ -455,33 +495,22 @@ function rebuildBGC_(bgc) {
       out.push(r);
     });
   });
-  const addRow = [ADD_MARK + ' Thêm mặt hàng: gõ tên vào ô ngay dưới, vd "Túi kính 30x45" hoặc "Chun 5P". Túi: điền giá ở dòng ■ tên nhóm; Chun: điền giá từng cỡ.'];
-  for (let j = 1; j < head.length; j++) addRow.push('');
-  out.push(addRow);
   bgc.clear();
   bgc.getRange(1, 1, out.length, head.length).setValues(out);
-  bgc.getRange(out.length, 1, 1, head.length).setFontWeight('normal').setFontColor('#1a73e8').setBackground('#f1f3f4');
   bgc.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#e8f0fe');
   groupRows.forEach(function (r) { bgc.getRange(r, 1, 1, head.length).setFontWeight('bold').setBackground('#d9ead3'); });
-  // nhóm túi: các ô giá của từng cỡ tô xám (giá lấy ở dòng tiêu đề nhóm)
-  let rr = 2;
-  order.forEach(function (g) {
-    rr++;
-    if (gp[g] && byGroup[g].length) bgc.getRange(rr, 2, byGroup[g].length, head.length - 1).setBackground('#eeeeee');
-    rr += byGroup[g].length;
-  });
   bgc.getRange(2, 2, Math.max(1, out.length - 1), head.length - 1).setNumberFormat('#,##0');
-  bgc.getRange(2, 1, out.length - 1, 1).setFontColor(null);
-  bgc.getRange(out.length, 1).setFontColor('#1a73e8');
   bgc.setFrozenRows(1); bgc.setFrozenColumns(1);
   bgc.setColumnWidth(1, 180);
 }
 
 /** Thêm mặt hàng mới từ app (nút ＋). */
 function addProduct_(p) {
-  const group = String(p.group || '').trim(), size = String(p.size || '').trim();
-  if (!group || !size) throw new Error('Thiếu nhóm hoặc cỡ.');
-  const name = group + ' ' + size;
+  const group = String(p.group || '').trim();
+  const full = String(p.fullName || '').trim();
+  const size = full ? '' : String(p.size || '').trim();
+  if (!group || !(size || full)) throw new Error('Thiếu nhóm hoặc tên mặt hàng.');
+  const name = full || (group + ' ' + size);
   const sh = sheet_(SHEET.SP);
   const all = rows_(SHEET.SP);
   for (let i = 0; i < all.length; i++) {
@@ -977,6 +1006,7 @@ function buildPrompt_(date) {
     '- "cân", "kí", "ký", "ki lô" = kg. "rưỡi" = ,5 (ví dụ "47 rưỡi" = 47.5). "phẩy 5" = .5.',
     '- Tiền: "nghìn"/"ngàn"/"k" = 1.000; "lít" = 100.000; "củ"/"triệu"/"tr" = 1.000.000; "2 triệu rưỡi" = 2.500.000.',
     '- "bịch" và "túi" khi nói về túi bóng là cùng một đơn vị.',
+    '- Túi KHÔNG phân theo cỡ: "túi kính 30 42", "túi kính 32 40"… đều là "Túi kính". Chỉ chun mới có cỡ (1P, 1,5P…).',
     '- Chun bán theo bao, mỗi bao nặng khác nhau: ghi số kg TỪNG bao vào "kg_tung_bao" (ví dụ "3P 45, 47 rưỡi" → [45, 47.5]).',
     '  Nếu chỉ nói tổng (ví dụ "3 bao 140 cân") thì so_luong = 3, kg = 140, kg_tung_bao = [].',
     '- Túi: ghi so_luong = số bịch. Chỉ điền "kg" khi người nói nói rõ số cân khác chuẩn (ví dụ "1 bịch đóng đơn 20 cân" → kg = 20). Còn lại để kg = null.',
