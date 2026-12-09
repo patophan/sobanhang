@@ -254,7 +254,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v3') return;
+  if (cache.get('schema') === 'v4') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -272,6 +272,7 @@ function ensureSchema_() {
     if (LIST_RENAME[t]) kh.getRange(i + 2, KH.LOAI + 1).setValue(LIST_RENAME[t]);
   });
   dongBoBangGia();
+  migrateOverridesToGroups_();
   if (isNewBgc) {
     const b = ss.getSheetByName(SHEET.BGC);
     b.getRange('B2:Z').setNumberFormat('#,##0');
@@ -280,7 +281,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v3', 21600);
+  cache.put('schema', 'v4', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -310,6 +311,40 @@ function dongBoBangGia() {
       ss.getSheetByName(SHEET.KH).getRange(2, KH.LOAI + 1, 999, 1).setDataValidation(rule);
     }
   } catch (e) { }
+}
+
+/** Nhóm tính giá chung cho mọi cỡ: các nhóm bán theo bịch (túi). Chun (bán theo bao) tính giá từng cỡ. */
+function groupKey_(g) { return GROUP_MARK + g; }
+function groupPricedMap_() {
+  const m = {};
+  readProducts_().forEach(function (p) { if (!(p.group in m)) m[p.group] = String(p.unit).toLowerCase() !== 'bao'; });
+  return m;
+}
+
+/** Giá riêng cũ đặt theo từng cỡ túi → chuyển lên giá riêng của cả nhóm. */
+function migrateOverridesToGroups_() {
+  const gr = sheet_(SHEET.GR);
+  if (!gr || gr.getLastRow() < 2 || gr.getLastColumn() < 2) return;
+  const gp = groupPricedMap_();
+  const prodGroup = {};
+  readProducts_().forEach(function (p) { prodGroup[p.name] = p.group; });
+  const nr = gr.getLastRow(), nc = gr.getLastColumn();
+  const v = gr.getRange(1, 1, nr, nc).getValues();
+  const head = v[0].map(function (h) { return String(h).trim(); });
+  let changed = false;
+  for (let i = 1; i < v.length; i++) {
+    for (let j = 1; j < head.length; j++) {
+      const g = prodGroup[head[j]];
+      if (!g || !gp[g] || !(num_(v[i][j]) > 0)) continue;
+      const key = groupKey_(g);
+      let gj = head.indexOf(key);
+      if (gj < 0) { head.push(key); gj = head.length - 1; v.forEach(function (r, k) { r.push(k === 0 ? key : ''); }); }
+      if (!(num_(v[i][gj]) > 0)) v[i][gj] = v[i][j];
+      v[i][j] = '';
+      changed = true;
+    }
+  }
+  if (changed) gr.getRange(1, 1, v.length, head.length).setValues(v);
 }
 
 function allProductRows_() {
@@ -390,8 +425,9 @@ function rebuildBGC_(bgc) {
   oldHead.slice(1).forEach(function (h) { if (h && head.indexOf(h) < 0) head.push(h); });
   const old = {};
   for (let i = 1; i < v.length; i++) {
-    const n = String(v[i][0]).trim();
-    if (!n || n.indexOf(GROUP_MARK.trim()) === 0) continue;
+    let n = String(v[i][0]).trim();
+    if (!n || n.indexOf(ADD_MARK) === 0) continue;
+    if (n.indexOf(GROUP_MARK.trim()) === 0) n = groupKey_(n.replace(GROUP_MARK.trim(), '').trim());
     old[n] = {};
     for (let j = 1; j < oldHead.length; j++) if (oldHead[j]) old[n][oldHead[j]] = v[i][j];
   }
@@ -400,17 +436,26 @@ function rebuildBGC_(bgc) {
   prods.forEach(function (p) { if (!byGroup[p.group]) { byGroup[p.group] = []; order.push(p.group); } byGroup[p.group].push(p.name); });
   const out = [head];
   const groupRows = [];
+  const gp = groupPricedMap_();
+  const cell = function (n, h) { const x = old[n] ? old[n][h] : ''; return x === undefined || x === null ? '' : x; };
   order.forEach(function (g) {
     groupRows.push(out.length + 1);
-    const hr = [GROUP_MARK + g]; for (let j = 1; j < head.length; j++) hr.push('');
+    const gk = groupKey_(g);
+    const hr = [gk];
+    for (let j = 1; j < head.length; j++) {
+      let x = gp[g] ? cell(gk, head[j]) : '';
+      // nhóm túi chưa có giá nhóm → lấy giá cỡ đầu tiên đã nhập trước đây
+      if (gp[g] && !(num_(x) > 0)) byGroup[g].some(function (n) { const y = cell(n, head[j]); if (num_(y) > 0) { x = y; return true; } return false; });
+      hr.push(x);
+    }
     out.push(hr);
     byGroup[g].forEach(function (n) {
       const r = [n];
-      for (let j = 1; j < head.length; j++) { const x = old[n] ? old[n][head[j]] : ''; r.push(x === undefined ? '' : x); }
+      for (let j = 1; j < head.length; j++) r.push(gp[g] ? '' : cell(n, head[j]));
       out.push(r);
     });
   });
-  const addRow = [ADD_MARK + ' Thêm mặt hàng: gõ tên vào ô ngay dưới, vd "Túi kính 30x45" hoặc "Chun 5P"'];
+  const addRow = [ADD_MARK + ' Thêm mặt hàng: gõ tên vào ô ngay dưới, vd "Túi kính 30x45" hoặc "Chun 5P". Túi: điền giá ở dòng ■ tên nhóm; Chun: điền giá từng cỡ.'];
   for (let j = 1; j < head.length; j++) addRow.push('');
   out.push(addRow);
   bgc.clear();
@@ -418,6 +463,13 @@ function rebuildBGC_(bgc) {
   bgc.getRange(out.length, 1, 1, head.length).setFontWeight('normal').setFontColor('#1a73e8').setBackground('#f1f3f4');
   bgc.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#e8f0fe');
   groupRows.forEach(function (r) { bgc.getRange(r, 1, 1, head.length).setFontWeight('bold').setBackground('#d9ead3'); });
+  // nhóm túi: các ô giá của từng cỡ tô xám (giá lấy ở dòng tiêu đề nhóm)
+  let rr = 2;
+  order.forEach(function (g) {
+    rr++;
+    if (gp[g] && byGroup[g].length) bgc.getRange(rr, 2, byGroup[g].length, head.length - 1).setBackground('#eeeeee');
+    rr += byGroup[g].length;
+  });
   bgc.getRange(2, 2, Math.max(1, out.length - 1), head.length - 1).setNumberFormat('#,##0');
   bgc.getRange(2, 1, out.length - 1, 1).setFontColor(null);
   bgc.getRange(out.length, 1).setFontColor('#1a73e8');
@@ -673,13 +725,21 @@ function readListPrices_() {
   const head = v[0].map(function (h) { return String(h).trim(); });
   for (let j = 1; j < head.length; j++) if (head[j]) { out.lists.push(head[j]); out.prices[head[j]] = {}; }
   for (let i = 1; i < v.length; i++) {
-    const prod = String(v[i][0]).trim();
-    if (!prod || prod.indexOf(GROUP_MARK.trim()) === 0 || prod.indexOf(ADD_MARK) === 0) continue;
+    let prod = String(v[i][0]).trim();
+    if (!prod || prod.indexOf(ADD_MARK) === 0) continue;
+    if (prod.indexOf(GROUP_MARK.trim()) === 0) prod = groupKey_(prod.replace(GROUP_MARK.trim(), '').trim());
     for (let j = 1; j < head.length; j++) {
       const price = num_(v[i][j]);
       if (head[j] && price > 0) out.prices[head[j]][prod] = price;
     }
   }
+  // Nhóm túi: dòng nhóm còn trống mà có cỡ đã điền giá → dùng giá đó cho cả nhóm
+  const gp = groupPricedMap_();
+  readProducts_().forEach(function (p) {
+    if (!gp[p.group]) return;
+    const key = groupKey_(p.group);
+    out.lists.forEach(function (l) { if (!out.prices[l][key] && out.prices[l][p.name]) out.prices[l][key] = out.prices[l][p.name]; });
+  });
   return out;
 }
 
@@ -726,7 +786,7 @@ function setListPrices_(changes, user) {
   const sh = sheet_(SHEET.BGC);
   const v = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), Math.max(2, sh.getLastColumn())).getValues();
   const head = v[0].map(function (h) { return String(h).trim(); });
-  const prods = v.map(function (r) { return String(r[0]).trim(); });
+  const prods = v.map(function (r) { const n = String(r[0]).trim(); return n.indexOf(GROUP_MARK.trim()) === 0 ? groupKey_(n.replace(GROUP_MARK.trim(), '').trim()) : n; });
   const now = new Date(), log = [];
   (changes || []).forEach(function (c) {
     const i = prods.indexOf(c.product), j = head.indexOf(c.list);
@@ -756,7 +816,8 @@ function adjustPrices_(p) {
   const head = v[0].map(function (h) { return String(h).trim(); });
   const lists = (p.lists && p.lists.length) ? p.lists : head.slice(1).filter(String);
   for (let i = 1; i < v.length; i++) {
-    const prod = String(v[i][0]).trim();
+    let prod = String(v[i][0]).trim();
+    if (prod.indexOf(GROUP_MARK.trim()) === 0) prod = groupKey_(prod.replace(GROUP_MARK.trim(), '').trim());
     if (products.indexOf(prod) < 0) continue;
     for (let j = 1; j < head.length; j++) {
       if (lists.indexOf(head[j]) < 0) continue;

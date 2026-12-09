@@ -529,8 +529,14 @@ const isBag = p => p && !p.kgStd;           // chun: mỗi bao nặng khác nhau
 const lists = () => S.data?.priceLists || [];
 const custObj = name => (S.data?.customers || []).find(c => c.name === name);
 const custType = name => { const c = custObj(name); return c && lists().includes(c.type) ? c.type : ''; };
-const listPrice = (type, prod) => (S.data?.listPrices?.[type] || {})[prod] || 0;
-const overrideOf = (cust, prod) => (S.data?.overrides?.[cust] || {})[prod] || 0;
+/** Túi (bán theo bịch): giá chung cho cả nhóm, lưu ở khóa "■ Tên nhóm". Chun (bán theo bao): giá từng cỡ. */
+const gk = g => '■ ' + g;
+const groupPriced = g => { const p = (S.data?.products || []).find(x => x.group === g); return !!p && String(p.unit).toLowerCase() !== 'bao'; };
+/** Khóa giá của một mặt hàng: tên nhóm (túi) hoặc tên mặt hàng (chun). Khóa "■ …" giữ nguyên. */
+const priceKey = prod => { if (String(prod).startsWith('■ ')) return prod; const p = (S.data?.products || []).find(x => x.name === prod); return p && groupPriced(p.group) ? gk(p.group) : prod; };
+const keyLabel = k => String(k).replace(/^■ /, '');
+const listPrice = (type, prod) => (S.data?.listPrices?.[type] || {})[priceKey(prod)] || 0;
+const overrideOf = (cust, prod) => (S.data?.overrides?.[cust] || {})[priceKey(prod)] || 0;
 /** Giá đang áp cho nhà này: giá riêng nếu có, không thì giá theo loại giá của nhà (sỉ/lẻ). */
 function effPrice(cust, prod, typeHint) {
   const o = overrideOf(cust, prod); if (o) return o;
@@ -624,7 +630,7 @@ function renderLine(l, i) {
   }
   const tp = tablePrice(S.draft.customer, l.product);
   let priceNote = '';
-  if (l.product && S.draft.customer && !tp) priceNote = `<div class="note i">Bảng giá chưa có giá ${esc(l.product)} cho nhà này – nhập vào, app lưu thành giá riêng của nhà này.</div>`;
+  if (l.product && S.draft.customer && !tp) priceNote = `<div class="note i">Bảng giá chưa có giá ${esc(keyLabel(priceKey(l.product)))} cho nhà này – nhập vào, app lưu thành giá riêng của nhà này.</div>`;
   else if (tp && l.price && l.price !== tp) priceNote = `<div class="note w">Khác giá đang áp cho nhà này (${fmtMoney(tp)}/kg).</div>`;
   return `<div class="line${c.off ? ' warn' : ''}" data-line="${i}">
     ${S.draft.lines.length > 1 ? `<button class="x" data-del="${i}" aria-label="Xóa dòng">✕</button>` : ''}
@@ -894,7 +900,7 @@ async function saveDraft() {
   const lines = dr.type === 'order' ? dr.lines.map(l => {
     const c = lineCalc(l);
     const tp = tablePrice(dr.customer, l.product);
-    if (!tp || (l.price !== tp && dr.savePriceChanges)) savePrices[l.product] = l.price;
+    if (!tp || (l.price !== tp && dr.savePriceChanges)) savePrices[priceKey(l.product)] = l.price;
     return { product: l.product, qty: c.qty, kg: c.kg, bags: isBag(c.p) ? l.bags : [], price: l.price };
   }) : [];
   try {
@@ -1089,11 +1095,13 @@ function renderCustomer(c) {
     <select class="in" id="cType">${type ? '' : '<option value="">— Chưa chọn (đang dùng ' + esc(useType) + ') —</option>'}${lists().map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
     <div class="note i">Ô nào sửa khác giá chung thì thành <b>giá riêng</b> của nhà này. Xóa trắng ô để quay về giá chung.</div>
     <table class="pt" style="margin-top:8px"><tr><th></th><th>Mặt hàng</th><th>Giá/kg</th></tr>` +
-    Object.keys(groups).map(g => `<tr class="g"><td colspan="3">${esc(g)}</td></tr>` + groups[g].map(p => {
-      const base = listPrice(useType, p.name), o = ov[p.name] || 0;
-      return `<tr><td></td><td>${esc(p.name)}${o ? '<span class="tag">riêng</span>' : ''}${o && base ? `<br><small style="color:var(--muted)">giá chung ${fmtMoney(base)}</small>` : ''}</td>
-        <td style="width:40%"><input class="pin" data-cp="${esc(p.name)}" inputmode="numeric" value="${moneyIn(o || base)}" placeholder="—"></td></tr>`;
-    }).join('')).join('') + `</table>
+    Object.keys(groups).map(g => {
+      const row = (key, label, sub) => { const base = listPrice(useType, key), o = ov[key] || 0;
+        return `<tr><td></td><td>${label}${o ? '<span class="tag">riêng</span>' : ''}${o && base ? `<br><small style="color:var(--muted)">giá chung ${fmtMoney(base)}</small>` : ''}${sub ? `<br><small style="color:var(--muted)">${sub}</small>` : ''}</td>
+          <td style="width:40%"><input class="pin" data-cp="${esc(key)}" inputmode="numeric" value="${moneyIn(o || base)}" placeholder="—"></td></tr>`; };
+      if (groupPriced(g)) return `<tr class="g"><td colspan="3">${esc(g)}</td></tr>` + row(gk(g), 'Mọi cỡ ' + esc(g), esc(groups[g].map(p => p.size || p.name).join(', ')));
+      return `<tr class="g"><td colspan="3">${esc(g)}</td></tr>` + groups[g].map(p => row(p.name, esc(p.name), ''
+    )).join(''); }).join('') + `</table>
     <button class="btn pri" id="savePP" style="width:100%;margin-top:10px">Lưu giá cho nhà này</button></div>`;
 
   h += `<div style="margin:6px 0 8px"><b>Lịch sử</b> <small style="color:var(--muted)">(mới nhất ở trên)</small></div>`;
@@ -1143,6 +1151,17 @@ function renderGia() {
     <div class="chips"><button data-gf="" class="${G.filter ? '' : 'on'}">Tất cả</button>${gnames.map(g => `<button data-gf="${esc(g)}" class="${G.filter === g ? 'on' : ''}">${esc(g)}</button>`).join('')}</div>
     <label class="chk" style="margin-top:0"><input type="checkbox" id="selAll"> Chọn tất cả mặt hàng đang hiện</label>` +
     shown.map(g => {
+      const inputs = key => `<div class="grid" style="--n:${L.length}">` + L.map(t => { const k = key + '|' + t; const v = k in G.edits ? G.edits[k] : listPrice(t, key);
+        return `<div><label>${esc(t)}</label><input class="pin${k in G.edits ? ' ch' : ''}" data-lp="${esc(k)}" inputmode="numeric" value="${moneyIn(v)}" placeholder="—"></div>`; }).join('') + `</div>`;
+      if (groupPriced(g)) {
+        // Túi: một giá cho cả nhóm
+        return `<div class="pgrp"><div class="gh" style="flex-wrap:wrap"><input type="checkbox" data-sp="${esc(gk(g))}" ${G.sel.has(gk(g)) ? 'checked' : ''}> ${esc(g)}
+            <small style="font-weight:500;color:var(--muted)">· giá chung mọi cỡ</small><div style="flex-basis:100%">${inputs(gk(g))}</div></div>` +
+          groups[g].map(p => `<div class="pr" style="padding:6px 10px"><div class="top"><b style="font-weight:500">${esc(p.name)}</b>
+            <small style="color:var(--muted)">${p.kgStd ? p.kgStd + 'kg/' + esc(p.unit) : ''}</small>
+            <button class="rm" data-rm="${esc(p.name)}" aria-label="Xóa">－</button></div></div>`).join('') +
+          `<button class="addrow" data-add="${esc(g)}">＋ Thêm cỡ ${esc(g)}</button></div>`;
+      }
       const all = groups[g].length && groups[g].every(p => G.sel.has(p.name));
       return `<div class="pgrp"><div class="gh"><input type="checkbox" data-sg="${esc(g)}" ${all ? 'checked' : ''}> ${esc(g)} <small style="font-weight:500;color:var(--muted)">(${groups[g].length})</small></div>` +
         groups[g].map(p => `<div class="pr"><div class="top"><input type="checkbox" data-sp="${esc(p.name)}" ${G.sel.has(p.name) ? 'checked' : ''}><b>${esc(p.name)}</b>
@@ -1157,7 +1176,7 @@ function renderGia() {
     <button class="btn pri" id="saveLP" style="width:100%;margin-top:10px" ${Object.keys(G.edits).length ? '' : 'disabled'}>Lưu giá đã sửa (${Object.keys(G.edits).length})</button></div>`;
 
   h += `<div class="card" id="adjBox"><h3>Tăng / giảm giá hàng loạt</h3>
-    <div style="font-size:15px">Đã chọn <b>${G.sel.size}</b> mặt hàng${G.sel.size ? ': ' + esc([...G.sel].slice(0, 6).join(', ')) + (G.sel.size > 6 ? '…' : '') : ' – tích ô bên trái ở bảng trên'}</div>
+    <div style="font-size:15px">Đã chọn <b>${G.sel.size}</b> mục${G.sel.size ? ': ' + esc([...G.sel].slice(0, 6).map(keyLabel).join(', ')) + (G.sel.size > 6 ? '…' : '') : ' – tích ô bên trái ở bảng trên'}</div>
     <label class="f">Số tiền mỗi kg</label>
     <input class="in" id="adjAmt" inputmode="numeric" placeholder="vd: 3.000">
     <div style="margin-top:6px">${L.map(t => `<label class="chk" style="margin-top:6px"><input type="checkbox" data-al="${esc(t)}" checked> Áp cho ${esc(t)}</label>`).join('')}
@@ -1173,7 +1192,7 @@ function renderGia() {
       ${lists().includes(c.type) ? '' : '<option value="">— chọn —</option>'}${L.map(t => `<option${t === c.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table></div>`;
 
   h += `<div class="card"><h3>Lịch sử đổi giá</h3><div class="loglist" id="plog"><div class="loading"><span class="spin"></span></div></div></div>`;
-  if (G.sel.size) h += `<button class="selbar" id="selBar">Đã chọn ${G.sel.size} mặt hàng → Tăng / giảm giá</button>`;
+  if (G.sel.size) h += `<button class="selbar" id="selBar">Đã chọn ${G.sel.size} mục → Tăng / giảm giá</button>`;
   $('#giaBody').innerHTML = h;
   bindGia(groups, shown);
   const sb = $('#selBar'); if (sb) sb.onclick = () => { $('#adjBox').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('#adjAmt').focus(), 400); };
@@ -1188,11 +1207,12 @@ function bindGia(groups, shown) {
   $$('[data-gf]').forEach(b => b.onclick = () => { G.filter = b.dataset.gf; renderGia(); });
   $$('[data-sp]').forEach(c => c.onchange = () => { c.checked ? G.sel.add(c.dataset.sp) : G.sel.delete(c.dataset.sp); renderGia(); });
   $$('[data-sg]').forEach(c => c.onchange = () => { groups[c.dataset.sg].forEach(p => c.checked ? G.sel.add(p.name) : G.sel.delete(p.name)); renderGia(); });
-  $('#selAll').checked = shown.every(g => groups[g].every(p => G.sel.has(p.name)));
-  $('#selAll').onchange = e => { shown.forEach(g => groups[g].forEach(p => e.target.checked ? G.sel.add(p.name) : G.sel.delete(p.name))); renderGia(); };
+  const selKeys = g => groupPriced(g) ? [gk(g)] : groups[g].map(p => p.name);
+  $('#selAll').checked = shown.every(g => selKeys(g).every(k => G.sel.has(k)));
+  $('#selAll').onchange = e => { shown.forEach(g => selKeys(g).forEach(k => e.target.checked ? G.sel.add(k) : G.sel.delete(k))); renderGia(); };
   $$('[data-lp]').forEach(el => {
     el.oninput = () => {
-      const [prod, t] = el.dataset.lp.split('|'); const v = parseMoney(el.value);
+      const [prod, t] = el.dataset.lp.split('|'); const v = parseMoney(el.value);  // prod có thể là "■ nhóm"
       if (v === listPrice(t, prod)) delete G.edits[el.dataset.lp]; else G.edits[el.dataset.lp] = v;
       el.classList.toggle('ch', el.dataset.lp in G.edits);
       const b = $('#saveLP'); b.disabled = !Object.keys(G.edits).length; b.textContent = `Lưu giá đã sửa (${Object.keys(G.edits).length})`;
@@ -1250,7 +1270,7 @@ function bindGia(groups, shown) {
     let nOv = 0;
     [...G.sel].forEach(prod => {
       const parts = L.map(t => { const o = listPrice(t, prod); return o ? `${t} ${fmtNum(o)}→${fmtNum(o + delta)}` : ''; }).filter(Boolean);
-      if (parts.length) lines.push(`• ${prod}: ${parts.join(', ')}`);
+      if (parts.length) lines.push(`• ${keyLabel(prod)}: ${parts.join(', ')}`);
       if (inclOv) Object.keys(S.data.overrides || {}).forEach(c => { if ((S.data.overrides[c] || {})[prod]) nOv++; });
     });
     const text = (lines.length ? lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n… và ${lines.length - 12} mặt hàng khác` : '') : 'Các mặt hàng đã chọn chưa có giá chung.') +
