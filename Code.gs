@@ -1,0 +1,922 @@
+/****************************************************************
+ *  SỔ BÁN HÀNG – CHUN & TÚI BÓNG
+ *  Phần chạy trên Google Sheet (Apps Script).
+ *  - Lưu đơn hàng, thu nợ, bảng giá từng nhà, nợ đầu kỳ
+ *  - Gọi AI (Gemini) để nghe ghi âm và điền phiếu
+ *  - Cất file ghi âm + ảnh vào Google Drive theo từng ngày
+ *
+ *  Cài đặt: xem file hướng dẫn. Lần đầu chạy hàm setup().
+ ****************************************************************/
+
+const TZ = 'Asia/Ho_Chi_Minh';
+
+const SHEET = {
+  SP: 'SanPham', KH: 'KhachHang', BG: 'BangGia', DH: 'DonHang',
+  CT: 'ChiTiet', TN: 'ThuNo', CN: 'CongNo', NG: 'TheoNgay', CD: 'CaiDat'
+};
+
+const HEADERS = {
+  SanPham:   ['Tên mặt hàng', 'Nhóm', 'Cỡ', 'Đơn vị', 'Kg chuẩn / đơn vị', 'Cách gọi khác (cho AI hiểu)', 'Đang bán'],
+  KhachHang: ['Tên khách', 'SĐT', 'Địa chỉ', 'Nợ đầu kỳ', 'Ghi chú'],
+  BangGia:   ['Khách  \\  Giá/kg'],
+  DonHang:   ['Mã đơn', 'Ngày', 'Khách', 'Người ghi', 'Chi tiết', 'Tổng kg', 'Tổng tiền', 'Trả ngay', 'Ghi nợ', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
+  ChiTiet:   ['Mã đơn', 'Ngày', 'Khách', 'Mặt hàng', 'Số lượng', 'Đơn vị', 'Kg', 'Giá/kg', 'Thành tiền', 'Kg từng bao', 'Trạng thái'],
+  ThuNo:     ['Mã phiếu', 'Ngày', 'Khách', 'Số tiền', 'Người ghi', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
+  CaiDat:    ['Mục', 'Giá trị', 'Giải thích']
+};
+
+// Vị trí cột (tính từ 0)
+const DH = { ID: 0, NGAY: 1, KHACH: 2, NGUOI: 3, CHITIET: 4, KG: 5, TIEN: 6, TRA: 7, NO: 8, TT: 9, AUDIO: 10, ANH: 11, LOI: 12, GHICHU: 13, TAO: 14, FILES: 15 };
+const CT = { ID: 0, NGAY: 1, KHACH: 2, MH: 3, SL: 4, DV: 5, KG: 6, GIA: 7, TIEN: 8, KGBAO: 9, TT: 10 };
+const TN = { ID: 0, NGAY: 1, KHACH: 2, TIEN: 3, NGUOI: 4, TT: 5, AUDIO: 6, ANH: 7, LOI: 8, GHICHU: 9, TAO: 10, FILES: 11 };
+const KH = { TEN: 0, SDT: 1, DC: 2, NO: 3, GC: 4 };
+const SP = { TEN: 0, NHOM: 1, CO: 2, DV: 3, KG: 4, ALIAS: 5, BAN: 6 };
+
+const OK = 'OK';
+const HUY = 'Hủy';
+
+/* ============================ CÀI ĐẶT ============================ */
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Sổ bán hàng')
+    .addItem('1. Cài đặt lần đầu', 'setup')
+    .addItem('2. Nhập khóa API Gemini', 'nhapKhoaAPI')
+    .addItem('3. Kiểm tra kết nối AI', 'kiemTraAI')
+    .addSeparator()
+    .addItem('Cập nhật cột bảng giá theo mặt hàng', 'dongBoBangGia')
+    .addToUi();
+}
+
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ss.setSpreadsheetTimeZone(TZ);
+  Object.keys(HEADERS).forEach(function (name) { ensureSheet_(ss, name, HEADERS[name]); });
+
+  // Mặt hàng mẫu
+  const sp = ss.getSheetByName(SHEET.SP);
+  if (sp.getLastRow() < 2) {
+    const rows = [];
+    const sizes = ['30x42', '32x40'];
+    const tui = [['Túi kính', 10, 'túi bóng kính'], ['Túi 3 lớp', 10, 'túi ba lớp'], ['Túi mờ', 10, ''],
+                 ['Túi PE', 30, 'túi pê'], ['Túi zip', 30, 'túi zíp, túi dip'], ['Túi đóng đơn', 25, 'túi đóng hàng']];
+    tui.forEach(function (t) {
+      sizes.forEach(function (s) {
+        const spoken = s.replace('x', ' ') + ', ' + s.replace('x', ' nhân ');
+        rows.push([t[0] + ' ' + s, t[0], s, 'bịch', t[1], (t[2] ? t[2] + ' ' + s + ', ' : '') + spoken, 'Có']);
+      });
+    });
+    const chun = [['1P', '1 phân'], ['1,5P', '1 phân rưỡi, 1 rưỡi, 1.5P'], ['2P', '2 phân'], ['2,5P', '2 phân rưỡi, 2 rưỡi, 2.5P'],
+                  ['3P', '3 phân'], ['3,5P', '3 phân rưỡi, 3 rưỡi, 3.5P'], ['4P', '4 phân'], ['4,5P', '4 phân rưỡi, 4 rưỡi, 4.5P']];
+    chun.forEach(function (c) { rows.push(['Chun ' + c[0], 'Chun', c[0], 'bao', '', 'chun ' + c[1], 'Có']); });
+    sp.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+    sp.setColumnWidth(1, 170); sp.setColumnWidth(6, 260);
+  }
+
+  // Cài đặt
+  const cd = ss.getSheetByName(SHEET.CD);
+  if (cd.getLastRow() < 2) {
+    const pin = String(Math.floor(100000 + Math.random() * 900000));
+    cd.getRange(2, 1, 4, 3).setValues([
+      ['Mã PIN', pin, 'Mã cả nhà nhập khi mở app lần đầu. Đổi được, nên dài 6 số trở lên.'],
+      ['Người dùng', 'Bố, Mẹ, Anh', 'Tên những người ghi sổ, cách nhau bằng dấu phẩy.'],
+      ['Tên xưởng', 'Xưởng chun & túi bóng', 'Hiện ở đầu app và trong bảng kê gửi khách.'],
+      ['Mô hình AI', 'gemini-flash-latest', 'Tên mô hình Gemini. Để nguyên nếu không rõ.']
+    ]);
+  }
+  if (getSettings_()['Mô hình AI dự phòng'] === undefined) {
+    setSetting_('Mô hình AI dự phòng', 'gemini-flash-lite-latest', 'Dùng khi mô hình chính quá tải. Để nguyên nếu không rõ.');
+  }
+  cd.getRange(2, 2, 1, 1).setNumberFormat('@');
+  cd.setColumnWidth(1, 140); cd.setColumnWidth(2, 220); cd.setColumnWidth(3, 420);
+
+  // Thư mục Drive
+  const folder = rootFolder_();
+  setSetting_('Thư mục ghi âm & ảnh', folder.getUrl(), 'Ghi âm và ảnh của từng đơn được cất ở đây, chia theo tháng/ngày.');
+
+  dongBoBangGia();
+  formatSheets_(ss);
+  buildFormulaSheets_(ss);
+
+  // Xóa trang trống mặc định
+  ss.getSheets().forEach(function (sh) {
+    const n = sh.getName();
+    if (Object.keys(HEADERS).indexOf(n) < 0 && n !== SHEET.CN && n !== SHEET.NG &&
+        sh.getLastRow() === 0 && ss.getSheets().length > 1) {
+      ss.deleteSheet(sh);
+    }
+  });
+
+  try {
+    SpreadsheetApp.getUi().alert('Đã cài đặt xong.\n\nMã PIN của app: ' + getSettings_()['Mã PIN'] +
+      '\n\nBước tiếp theo: menu Sổ bán hàng → Nhập khóa API Gemini.');
+  } catch (e) { /* chạy từ trình soạn code thì không có giao diện */ }
+}
+
+function ensureSheet_(ss, name, headers) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#e8f0fe');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function formatSheets_(ss) {
+  const money = '#,##0';
+  const kg = '#,##0.##';
+  const d = 'dd/MM/yyyy';
+  const dh = ss.getSheetByName(SHEET.DH);
+  dh.getRange('B2:B').setNumberFormat(d);
+  dh.getRange('F2:F').setNumberFormat(kg);
+  dh.getRange('G2:I').setNumberFormat(money);
+  dh.getRange('O2:O').setNumberFormat('dd/MM/yyyy HH:mm');
+  dh.setColumnWidth(5, 320); dh.setColumnWidth(13, 280);
+  const ct = ss.getSheetByName(SHEET.CT);
+  ct.getRange('B2:B').setNumberFormat(d);
+  ct.getRange('G2:G').setNumberFormat(kg);
+  ct.getRange('H2:I').setNumberFormat(money);
+  const tn = ss.getSheetByName(SHEET.TN);
+  tn.getRange('B2:B').setNumberFormat(d);
+  tn.getRange('D2:D').setNumberFormat(money);
+  tn.getRange('K2:K').setNumberFormat('dd/MM/yyyy HH:mm');
+  const kh = ss.getSheetByName(SHEET.KH);
+  kh.getRange('D2:D').setNumberFormat(money);
+  kh.setColumnWidth(1, 180); kh.setColumnWidth(3, 220);
+  ss.getSheetByName(SHEET.BG).getRange('B2:ZZ').setNumberFormat(money);
+}
+
+function buildFormulaSheets_(ss) {
+  // CÔNG NỢ – tự tính, không cần sửa tay
+  let cn = ss.getSheetByName(SHEET.CN);
+  if (!cn) cn = ss.insertSheet(SHEET.CN);
+  cn.clear();
+  cn.getRange(1, 1, 1, 7).setValues([['Khách', 'Nợ đầu kỳ', 'Tổng mua', 'Trả ngay khi mua', 'Thu nợ', 'CÒN NỢ', 'Mua gần nhất']])
+    .setFontWeight('bold').setBackground('#fde7e9');
+  cn.setFrozenRows(1);
+  cn.getRange('A2').setFormula('=IFERROR(SORT(UNIQUE(FILTER(KhachHang!A2:A, KhachHang!A2:A<>""))),)');
+  cn.getRange('B2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(KhachHang!D2:D, KhachHang!A2:A, k))))');
+  cn.getRange('C2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!G2:G, DonHang!C2:C, k, DonHang!J2:J, "OK"))))');
+  cn.getRange('D2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!H2:H, DonHang!C2:C, k, DonHang!J2:J, "OK"))))');
+  cn.getRange('E2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(ThuNo!D2:D, ThuNo!C2:C, k, ThuNo!F2:F, "OK"))))');
+  cn.getRange('F2').setFormula('=ARRAYFORMULA(IF(A2:A="",, B2:B + C2:C - D2:D - E2:E))');
+  cn.getRange('G2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, LET(d, MAXIFS(DonHang!B2:B, DonHang!C2:C, k, DonHang!J2:J, "OK"), IF(d=0,, d)))))');
+  cn.getRange('B2:F').setNumberFormat('#,##0');
+  cn.getRange('F2:F').setFontWeight('bold').setFontColor('#c5221f');
+  cn.getRange('G2:G').setNumberFormat('dd/MM/yyyy');
+  cn.setColumnWidth(1, 180);
+
+  // THEO NGÀY – tổng hợp doanh số mỗi ngày
+  let ng = ss.getSheetByName(SHEET.NG);
+  if (!ng) ng = ss.insertSheet(SHEET.NG);
+  ng.clear();
+  ng.getRange('A1').setFormula(
+    '=QUERY(DonHang!A:J, "select B, count(A), sum(F), sum(G), sum(H), sum(I) where J = \'OK\' group by B order by B desc ' +
+    'label B \'Ngày\', count(A) \'Số đơn\', sum(F) \'Tổng kg\', sum(G) \'Doanh số\', sum(H) \'Thu ngay\', sum(I) \'Nợ mới\'", 1)');
+  ng.getRange('A2:A').setNumberFormat('dd/MM/yyyy');
+  ng.getRange('D2:F').setNumberFormat('#,##0');
+}
+
+/** Thêm cột vào BangGia cho mọi mặt hàng đang bán, và hàng cho mọi khách. */
+function dongBoBangGia() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const bg = ss.getSheetByName(SHEET.BG);
+  const lastCol = Math.max(1, bg.getLastColumn());
+  const header = bg.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  const missing = readProducts_().map(function (p) { return p.name; })
+    .filter(function (n) { return header.indexOf(n) < 0; });
+  if (missing.length) {
+    bg.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold').setBackground('#e8f0fe');
+  }
+  const have = bg.getLastRow() > 1 ? bg.getRange(2, 1, bg.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
+  const custMissing = readCustomers_().map(function (c) { return c.name; })
+    .filter(function (n) { return have.indexOf(n) < 0; });
+  if (custMissing.length) {
+    bg.getRange(bg.getLastRow() + 1, 1, custMissing.length, 1).setValues(custMissing.map(function (n) { return [n]; }));
+  }
+  bg.setFrozenRows(1);
+  bg.setFrozenColumns(1);
+}
+
+function nhapKhoaAPI() {
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.prompt('Khóa API Gemini',
+    'Dán khóa API lấy từ aistudio.google.com (bắt đầu bằng "AIza..."). Khóa được cất riêng, không hiện trên Sheet.',
+    ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  const key = r.getResponseText().trim();
+  if (!key) return;
+  PropertiesService.getScriptProperties().setProperty('GEMINI_KEY', key);
+  ui.alert('Đã lưu khóa. Chọn "Kiểm tra kết nối AI" để thử.');
+}
+
+function kiemTraAI() {
+  let msg;
+  try {
+    const out = geminiText_('Trả lời đúng một chữ: "OK"');
+    msg = 'Kết nối AI thành công. AI trả lời: ' + out;
+  } catch (e) {
+    msg = 'Lỗi: ' + e.message;
+  }
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { Logger.log(msg); }
+}
+
+/* ============================ API CHO APP ============================ */
+
+function doGet() {
+  return ContentService.createTextOutput('Sổ bán hàng: API đang chạy.');
+}
+
+function doPost(e) {
+  let out;
+  try {
+    const req = JSON.parse(e.postData.contents);
+    out = handle_(req);
+  } catch (err) {
+    out = { ok: false, error: String((err && err.message) || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function handle_(req) {
+  checkPin_(req.pin);
+  const p = req.payload || {};
+  switch (req.action) {
+    case 'hello':      return { ok: true, users: splitList_(getSettings_()['Người dùng']), shop: getSettings_()['Tên xưởng'] || '' };
+    case 'init':       return Object.assign({ ok: true }, initData_());
+    case 'parseVoice': return Object.assign({ ok: true }, parseVoice_(p));
+    case 'discard':    return discard_(p);
+    case 'save':       return withLock_(function () { return save_(p); });
+    case 'cancel':     return withLock_(function () { return cancel_(p); });
+    case 'day':        return Object.assign({ ok: true }, day_(p.date));
+    case 'debts':      return Object.assign({ ok: true }, debts_());
+    case 'customer':   return Object.assign({ ok: true }, customer_(p.name));
+    case 'setPrices':  return withLock_(function () { setPrices_(p.customer, p.prices || {}); return { ok: true }; });
+    case 'file':       return Object.assign({ ok: true }, file_(p.id));
+    default: throw new Error('Không rõ yêu cầu: ' + req.action);
+  }
+}
+
+function checkPin_(pin) {
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('pinfail') || 0);
+  if (fails >= 10) throw new Error('Nhập sai mã PIN quá nhiều lần. Đợi 10 phút rồi thử lại.');
+  const right = String(getSettings_()['Mã PIN'] || '').trim();
+  if (!right || String(pin || '').trim() !== right) {
+    cache.put('pinfail', String(fails + 1), 600);
+    throw new Error('PIN_SAI');
+  }
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* ============================ ĐỌC DỮ LIỆU ============================ */
+
+function sheet_(name) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name); }
+
+function rows_(name) {
+  const sh = sheet_(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+}
+
+function getSettings_() {
+  const out = {};
+  rows_(SHEET.CD).forEach(function (r) { if (r[0]) out[String(r[0]).trim()] = r[1]; });
+  return out;
+}
+
+function setSetting_(key, value, note) {
+  const sh = sheet_(SHEET.CD);
+  const data = rows_(SHEET.CD);
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][0]).trim() === key) { sh.getRange(i + 2, 2).setValue(value); return; }
+  }
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 3).setValues([[key, value, note || '']]);
+}
+
+function readProducts_() {
+  return rows_(SHEET.SP).filter(function (r) {
+    return String(r[SP.TEN]).trim() && String(r[SP.BAN]).trim().toLowerCase() !== 'không';
+  }).map(function (r) {
+    return {
+      name: String(r[SP.TEN]).trim(),
+      group: String(r[SP.NHOM]).trim(),
+      size: String(r[SP.CO]).trim(),
+      unit: String(r[SP.DV]).trim() || 'bịch',
+      kgStd: Number(r[SP.KG]) || 0,
+      aliases: String(r[SP.ALIAS] || '').trim()
+    };
+  });
+}
+
+function readCustomers_() {
+  return rows_(SHEET.KH).filter(function (r) { return String(r[KH.TEN]).trim(); }).map(function (r) {
+    return { name: String(r[KH.TEN]).trim(), phone: String(r[KH.SDT] || ''), address: String(r[KH.DC] || ''),
+             opening: num_(r[KH.NO]), note: String(r[KH.GC] || '') };
+  });
+}
+
+function readPrices_() {
+  const sh = sheet_(SHEET.BG);
+  const out = {};
+  if (!sh || sh.getLastRow() < 2 || sh.getLastColumn() < 2) return out;
+  const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
+  const head = v[0].map(function (h) { return String(h).trim(); });
+  for (let i = 1; i < v.length; i++) {
+    const c = String(v[i][0]).trim();
+    if (!c) continue;
+    for (let j = 1; j < head.length; j++) {
+      const price = num_(v[i][j]);
+      if (head[j] && price > 0) {
+        out[c] = out[c] || {};
+        out[c][head[j]] = price;
+      }
+    }
+  }
+  return out;
+}
+
+function setPrices_(customer, prices) {
+  customer = String(customer || '').trim();
+  if (!customer) throw new Error('Thiếu tên khách.');
+  const sh = sheet_(SHEET.BG);
+  const lastCol = Math.max(1, sh.getLastColumn());
+  const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  const names = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
+  let row = names.indexOf(customer);
+  if (row < 0) {
+    row = names.length;
+    sh.getRange(row + 2, 1).setValue(customer);
+  }
+  Object.keys(prices).forEach(function (prod) {
+    const price = num_(prices[prod]);
+    if (!(price > 0)) return;
+    let col = head.indexOf(prod);
+    if (col < 0) {
+      col = head.length;
+      head.push(prod);
+      sh.getRange(1, col + 1).setValue(prod).setFontWeight('bold').setBackground('#e8f0fe');
+    }
+    sh.getRange(row + 2, col + 1).setValue(price);
+  });
+}
+
+function ensureCustomer_(name) {
+  const list = readCustomers_();
+  if (list.some(function (c) { return c.name === name; })) return false;
+  const sh = sheet_(SHEET.KH);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[name, '', '', 0, 'Thêm từ app ' + nowStr_()]]);
+  return true;
+}
+
+function initData_() {
+  const s = getSettings_();
+  const d = debts_();
+  const balances = {};
+  d.list.forEach(function (c) { balances[c.name] = c.balance; });
+  return {
+    shop: s['Tên xưởng'] || '',
+    users: splitList_(s['Người dùng']),
+    products: readProducts_(),
+    customers: readCustomers_().map(function (c) { return { name: c.name, phone: c.phone, address: c.address }; }),
+    prices: readPrices_(),
+    balances: balances,
+    today: todayStr_()
+  };
+}
+
+/* ============================ AI: NGHE GHI ÂM ============================ */
+
+function parseVoice_(p) {
+  const date = validDate_(p.date) || todayStr_();
+  let audioId = '';
+  let aiAudio;
+
+  if (p.audioId) {
+    // Cho AI nghe lại bản ghi âm đã lưu (không cần nói lại)
+    const f = DriveApp.getFileById(String(p.audioId));
+    if (!inRoot_(f)) throw new Error('Không được mở file này.');
+    audioId = f.getId();
+    if (p.wav && p.wav.base64) aiAudio = { base64: p.wav.base64, mime: 'audio/wav' };
+    else { const b = f.getBlob(); aiAudio = { base64: Utilities.base64Encode(b.getBytes()), mime: cleanMime_(b.getContentType()) || 'audio/mp4' }; }
+  } else {
+    if (!p.audio || !p.audio.base64) throw new Error('Không nhận được ghi âm.');
+    // 1) Cất ghi âm gốc vào Drive trước – có lỗi AI thì vẫn còn file để nghe lại
+    const mime = cleanMime_(p.audio.mime) || 'audio/mp4';
+    const blob = Utilities.newBlob(Utilities.base64Decode(p.audio.base64), mime,
+      'ghi-am ' + Utilities.formatDate(new Date(), TZ, 'HH-mm-ss') + '.' + extOf_(mime));
+    audioId = dayFolder_(date).createFile(blob).getId();
+    // 2) Gửi cho AI (ưu tiên bản WAV đã chuyển sẵn trên điện thoại)
+    aiAudio = (p.wav && p.wav.base64) ? { base64: p.wav.base64, mime: 'audio/wav' } : { base64: p.audio.base64, mime: mime };
+  }
+
+  let ai;
+  try {
+    ai = askGeminiForEntry_(aiAudio, date);
+  } catch (e) {
+    return { audioId: audioId, aiError: e.message, draft: null };
+  }
+  return { audioId: audioId, draft: toDraft_(ai, date) };
+}
+
+function discard_(p) {
+  (p.fileIds || []).forEach(function (id) {
+    try { const f = DriveApp.getFileById(id); if (inRoot_(f)) f.setTrashed(true); } catch (e) { }
+  });
+  return { ok: true };
+}
+
+function buildPrompt_(date) {
+  const products = readProducts_();
+  const customers = readCustomers_().map(function (c) { return c.name; });
+  const prodLines = products.map(function (p) {
+    return '- "' + p.name + '" | nhóm: ' + p.group + ' | đơn vị: ' + p.unit +
+      (p.kgStd ? ' | 1 ' + p.unit + ' = ' + p.kgStd + 'kg' : ' | mỗi bao nặng khác nhau, phải nghe số kg') +
+      (p.aliases ? ' | còn gọi: ' + p.aliases : '');
+  }).join('\n');
+
+  return [
+    'Bạn là người ghi sổ cho một xưởng sản xuất chun (dây thun) và túi bóng ở miền Bắc Việt Nam.',
+    'Nghe đoạn ghi âm tiếng Việt và chuyển thành một phiếu ghi sổ dạng JSON. Hôm nay là ' + date + '.',
+    '',
+    'DANH SÁCH MẶT HÀNG (chỉ được dùng đúng các tên trong ngoặc kép):',
+    prodLines,
+    '',
+    'DANH SÁCH KHÁCH ĐÃ CÓ (nếu người nói nhắc tới khách nào trong đây thì dùng ĐÚNG tên này):',
+    customers.length ? customers.map(function (c) { return '- ' + c; }).join('\n') : '(chưa có khách nào)',
+    '',
+    'QUY TẮC:',
+    '- Có 2 loại phiếu: "don_hang" (khách lấy hàng) và "thu_no" (khách trả tiền nợ, không lấy hàng).',
+    '- "cân", "kí", "ký", "ki lô" = kg. "rưỡi" = ,5 (ví dụ "47 rưỡi" = 47.5). "phẩy 5" = .5.',
+    '- Tiền: "nghìn"/"ngàn"/"k" = 1.000; "lít" = 100.000; "củ"/"triệu"/"tr" = 1.000.000; "2 triệu rưỡi" = 2.500.000.',
+    '- "bịch" và "túi" khi nói về túi bóng là cùng một đơn vị.',
+    '- Chun bán theo bao, mỗi bao nặng khác nhau: ghi số kg TỪNG bao vào "kg_tung_bao" (ví dụ "3P 45, 47 rưỡi" → [45, 47.5]).',
+    '  Nếu chỉ nói tổng (ví dụ "3 bao 140 cân") thì so_luong = 3, kg = 140, kg_tung_bao = [].',
+    '- Túi: ghi so_luong = số bịch. Chỉ điền "kg" khi người nói nói rõ số cân khác chuẩn (ví dụ "1 bịch đóng đơn 20 cân" → kg = 20). Còn lại để kg = null.',
+    '- KHÔNG đoán giá hàng. Chỉ ghi số tiền khách trả nếu người nói có nhắc.',
+    '- Nếu khách trả hết, ghi tra_ngay = -1 (nghĩa là trả đủ). Không nhắc gì đến trả tiền thì tra_ngay = 0.',
+    '- Nếu nói "hôm qua", "hôm kia" hoặc một ngày cụ thể thì điền "ngay" theo dạng YYYY-MM-DD, còn không thì để null.',
+    '- Chỗ nào nghe không rõ hoặc không chắc (tên khách, cỡ hàng, số cân) thì ghi vào "khong_chac" bằng tiếng Việt ngắn gọn.',
+    '',
+    'TRẢ VỀ ĐÚNG MỘT ĐỐI TƯỢNG JSON, không thêm chữ nào khác:',
+    '{',
+    '  "loai": "don_hang" | "thu_no",',
+    '  "khach": "tên khách",',
+    '  "ngay": "YYYY-MM-DD" | null,',
+    '  "dong": [ { "mat_hang": "tên đúng trong danh sách", "so_luong": số, "kg": số | null, "kg_tung_bao": [số, ...] } ],',
+    '  "tra_ngay": số,',
+    '  "so_tien_thu": số,',
+    '  "ghi_chu": "ghi chú thêm nếu có",',
+    '  "khong_chac": "những chỗ chưa chắc, hoặc chuỗi rỗng",',
+    '  "loi_noi": "chép lại nguyên văn lời nói"',
+    '}'
+  ].join('\n');
+}
+
+function askGeminiForEntry_(audio, date) {
+  const text = geminiCall_([
+    { text: buildPrompt_(date) },
+    { inline_data: { mime_type: audio.mime, data: audio.base64 } }
+  ], true);
+  return parseJsonLoose_(text);
+}
+
+function geminiText_(prompt) {
+  return geminiCall_([{ text: prompt }], false);
+}
+
+function geminiCall_(parts, wantJson) {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
+  if (!key) throw new Error('Chưa nhập khóa API Gemini (trên Sheet: menu Sổ bán hàng → Nhập khóa API Gemini).');
+  const st = getSettings_();
+  const main = String(st['Mô hình AI'] || 'gemini-flash-latest').trim();
+  const backup = String(st['Mô hình AI dự phòng'] || 'gemini-flash-lite-latest').trim();
+  const models = [main, main, backup, backup].filter(function (m) { return m; });
+  let lastErr = '';
+  for (let i = 0; i < models.length; i++) {
+    if (i > 0) Utilities.sleep(i === 1 ? 2000 : 1000);
+    const r = geminiOnce_(models[i], key, parts, wantJson);
+    if (r.ok) return r.text;
+    lastErr = r.error;
+    if (!r.retry) break;                 // lỗi không phải do quá tải → không thử lại
+  }
+  throw new Error(lastErr);
+}
+
+/** Gọi một lần. Trả về {ok, text} hoặc {ok:false, error, retry}. */
+function geminiOnce_(model, key, parts, wantJson) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const send = function (withConfig) {
+    const body = { contents: [{ role: 'user', parts: parts }] };
+    if (withConfig && wantJson) body.generationConfig = { responseMimeType: 'application/json' };
+    return UrlFetchApp.fetch(url, {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body)
+    });
+  };
+  let res;
+  try {
+    res = send(true);
+    // Mô hình đời mới có thể từ chối cấu hình cũ → thử lại không kèm cấu hình
+    if (res.getResponseCode() === 400 && wantJson) res = send(false);
+  } catch (e) {
+    return { ok: false, retry: true, error: 'Không gọi được AI: ' + e.message };
+  }
+  const code = res.getResponseCode();
+  const txt = res.getContentText();
+  if (code !== 200) {
+    let m = txt;
+    try { m = JSON.parse(txt).error.message; } catch (e) { }
+    let msg = 'AI báo lỗi (' + code + '): ' + String(m).slice(0, 200);
+    if (code === 503 || code === 500 || code === 504) msg = 'Máy chủ AI của Google đang quá tải, đã thử lại mà chưa được. Đợi một lát rồi bấm "Cho AI nghe lại".';
+    if (code === 429) msg = 'Đã dùng hết lượt AI cho phép (hạn mức). ' + String(m).slice(0, 200);
+    if (code === 404) msg = 'Không tìm thấy mô hình "' + model + '". Sửa ô "Mô hình AI" trong trang CaiDat.';
+    // 404 ở mô hình chính vẫn cho chuyển sang mô hình dự phòng
+    return { ok: false, retry: code >= 500 || code === 429 || code === 404, error: msg };
+  }
+  const j = JSON.parse(txt);
+  const cand = j.candidates && j.candidates[0];
+  const out = cand && cand.content && cand.content.parts
+    ? cand.content.parts.filter(function (p) { return !p.thought; }).map(function (p) { return p.text || ''; }).join('') : '';
+  if (!out) return { ok: false, retry: true, error: 'AI không trả lời được đoạn ghi âm này.' };
+  return { ok: true, text: out };
+}
+
+function parseJsonLoose_(text) {
+  let t = String(text).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  try { return JSON.parse(t); } catch (e) { }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+  throw new Error('AI trả lời sai định dạng.');
+}
+
+/** Đổi kết quả AI thành phiếu nháp cho app. */
+function toDraft_(ai, date) {
+  ai = ai || {};
+  const products = readProducts_();
+  const customers = readCustomers_().map(function (c) { return c.name; });
+  const isPay = String(ai.loai || '').indexOf('thu') === 0;
+  const cust = matchName_(ai.khach, customers);
+  const unsure = [];
+  if (ai.khong_chac) unsure.push(String(ai.khong_chac));
+
+  const lines = [];
+  (Array.isArray(ai.dong) ? ai.dong : []).forEach(function (d) {
+    const prod = matchProduct_(d.mat_hang, products);
+    if (!prod) { unsure.push('Không rõ mặt hàng "' + (d.mat_hang || '') + '"'); }
+    const bags = (Array.isArray(d.kg_tung_bao) ? d.kg_tung_bao : []).map(num_).filter(function (x) { return x > 0; });
+    let qty = num_(d.so_luong);
+    let kg = d.kg === null || d.kg === undefined || d.kg === '' ? null : num_(d.kg);
+    if (bags.length) { qty = bags.length; kg = round2_(bags.reduce(function (a, b) { return a + b; }, 0)); }
+    if (prod && prod.kgStd && (kg === null || !(kg > 0))) kg = qty * prod.kgStd;
+    lines.push({ product: prod ? prod.name : '', qty: qty || (bags.length || 0), kg: kg || 0, bags: bags });
+  });
+
+  let paid = num_(ai.tra_ngay);
+  return {
+    type: isPay ? 'payment' : 'order',
+    date: validDate_(ai.ngay) || date,
+    customer: cust.name,
+    isNew: cust.isNew,
+    lines: lines,
+    paidAll: paid < 0,
+    paid: paid < 0 ? 0 : paid,
+    amount: num_(ai.so_tien_thu) || (isPay ? Math.max(0, paid) : 0),
+    note: String(ai.ghi_chu || ''),
+    transcript: String(ai.loi_noi || ''),
+    unsure: unsure.join(' · ')
+  };
+}
+
+function matchName_(raw, list) {
+  const name = String(raw || '').trim();
+  if (!name) return { name: '', isNew: false };
+  const n = norm_(name);
+  for (let i = 0; i < list.length; i++) if (norm_(list[i]) === n) return { name: list[i], isNew: false };
+  // Chỉ bỏ chữ "nhà" ở đầu; chị/cô/anh… phải khớp đúng để không nhầm người
+  const strip = function (s) { return norm_(s).replace(/^nha\s+/, ''); };
+  const ns = strip(name);
+  for (let i = 0; i < list.length; i++) if (strip(list[i]) === ns) return { name: list[i], isNew: false };
+  return { name: name, isNew: true };
+}
+
+function matchProduct_(raw, products) {
+  const n = norm_(raw);
+  if (!n) return null;
+  for (let i = 0; i < products.length; i++) if (norm_(products[i].name) === n) return products[i];
+  const compact = function (s) { return norm_(s).replace(/[\s,.]/g, ''); };
+  const c = compact(raw);
+  for (let i = 0; i < products.length; i++) if (compact(products[i].name) === c) return products[i];
+  return null;
+}
+
+/* ============================ LƯU PHIẾU ============================ */
+
+function save_(p) {
+  const e = p.entry || {};
+  const customer = String(e.customer || '').trim();
+  if (!customer) throw new Error('Chưa có tên khách.');
+  const date = validDate_(e.date) || todayStr_();
+  const user = String(e.user || '').trim();
+  const isPay = e.type === 'payment';
+  const now = new Date();
+  const id = (isPay ? 'TN' : 'DH') + Utilities.formatDate(now, TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10);
+  const folder = dayFolder_(date);
+  const label = id + ' ' + customer;
+
+  ensureCustomer_(customer);
+
+  // File: ghi âm + ảnh
+  const fileIds = { audio: '', photos: [] };
+  let audioCell = '';
+  if (e.audioId) {
+    try {
+      const f = DriveApp.getFileById(e.audioId);
+      if (inRoot_(f)) {
+        f.setName(label + ' - ghi âm.' + (f.getName().split('.').pop() || 'm4a'));
+        f.moveTo(folder);
+        fileIds.audio = f.getId();
+        audioCell = '=HYPERLINK("' + f.getUrl() + '", "Nghe")';
+      }
+    } catch (err) { /* file đã bị xóa */ }
+  }
+  (e.photos || []).forEach(function (ph, i) {
+    if (!ph || !ph.base64) return;
+    const mime = cleanMime_(ph.mime) || 'image/jpeg';
+    const f = folder.createFile(Utilities.newBlob(Utilities.base64Decode(ph.base64), mime,
+      label + ' - ảnh ' + (i + 1) + '.' + extOf_(mime)));
+    fileIds.photos.push(f.getId());
+  });
+  const photoCell = fileIds.photos.length
+    ? '=HYPERLINK("' + DriveApp.getFileById(fileIds.photos[0]).getUrl() + '", "Ảnh (' + fileIds.photos.length + ')")' : '';
+
+  const dateVal = toDate_(date);
+  const transcript = String(e.transcript || '');
+  const note = String(e.note || '');
+
+  if (isPay) {
+    const amount = Math.round(num_(e.amount));
+    if (!(amount > 0)) throw new Error('Số tiền thu phải lớn hơn 0.');
+    const sh = sheet_(SHEET.TN);
+    const row = [id, dateVal, customer, amount, user, OK, audioCell, photoCell, transcript, note, now, JSON.stringify(fileIds)];
+    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    return { ok: true, id: id, summary: customer + ' trả ' + fmtMoney_(amount) };
+  }
+
+  // Đơn hàng
+  const products = readProducts_();
+  const lines = (e.lines || []).map(function (l) {
+    const prod = products.filter(function (x) { return x.name === l.product; })[0];
+    if (!prod) throw new Error('Mặt hàng không có trong danh sách: ' + l.product);
+    const bags = (l.bags || []).map(num_).filter(function (x) { return x > 0; });
+    const kg = round2_(bags.length ? bags.reduce(function (a, b) { return a + b; }, 0) : num_(l.kg));
+    const qty = bags.length ? bags.length : num_(l.qty);
+    const price = Math.round(num_(l.price));
+    if (!(kg > 0)) throw new Error('Thiếu số kg cho ' + prod.name + '.');
+    if (!(price > 0)) throw new Error('Thiếu giá/kg cho ' + prod.name + '.');
+    return { product: prod.name, unit: prod.unit, qty: qty, kg: kg, price: price, money: Math.round(kg * price), bags: bags };
+  });
+  if (!lines.length) throw new Error('Phiếu chưa có mặt hàng nào.');
+
+  const total = lines.reduce(function (a, l) { return a + l.money; }, 0);
+  const totalKg = round2_(lines.reduce(function (a, l) { return a + l.kg; }, 0));
+  const paid = e.paidAll ? total : Math.round(num_(e.paid));
+  const detail = lines.map(function (l) {
+    return l.product + ': ' + fmtNum_(l.qty) + ' ' + l.unit + (l.bags.length ? ' (' + l.bags.map(fmtNum_).join(' + ') + ')' : '') +
+      ' = ' + fmtNum_(l.kg) + 'kg × ' + fmtMoney_(l.price);
+  }).join('\n');
+
+  const dh = sheet_(SHEET.DH);
+  const row = [id, dateVal, customer, user, detail, totalKg, total, paid, total - paid, OK, audioCell, photoCell, transcript, note, now, JSON.stringify(fileIds)];
+  dh.getRange(dh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+
+  const ct = sheet_(SHEET.CT);
+  const ctRows = lines.map(function (l) {
+    return [id, dateVal, customer, l.product, l.qty, l.unit, l.kg, l.price, l.money, l.bags.map(fmtNum_).join(' + '), OK];
+  });
+  ct.getRange(ct.getLastRow() + 1, 1, ctRows.length, ctRows[0].length).setValues(ctRows);
+
+  // Lưu giá mới vào bảng giá của nhà này
+  if (p.savePrices && Object.keys(p.savePrices).length) setPrices_(customer, p.savePrices);
+
+  return { ok: true, id: id, total: total, paid: paid,
+           summary: customer + ': ' + fmtMoney_(total) + (total - paid > 0 ? ', ghi nợ ' + fmtMoney_(total - paid) : ', đã trả đủ') };
+}
+
+function cancel_(p) {
+  const id = String(p.id || '');
+  const who = String(p.user || '');
+  const isPay = id.indexOf('TN') === 0;
+  const name = isPay ? SHEET.TN : SHEET.DH;
+  const ttCol = isPay ? TN.TT : DH.TT;
+  const noteCol = isPay ? TN.GHICHU : DH.GHICHU;
+  const data = rows_(name);
+  const sh = sheet_(name);
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][0]) === id) {
+      sh.getRange(i + 2, ttCol + 1).setValue(HUY);
+      const old = String(data[i][noteCol] || '');
+      sh.getRange(i + 2, noteCol + 1).setValue((old ? old + ' | ' : '') + 'Hủy bởi ' + who + ' lúc ' + nowStr_());
+      if (!isPay) {
+        const ct = rows_(SHEET.CT);
+        const cs = sheet_(SHEET.CT);
+        ct.forEach(function (r, j) { if (String(r[CT.ID]) === id) cs.getRange(j + 2, CT.TT + 1).setValue(HUY); });
+      }
+      return { ok: true };
+    }
+  }
+  throw new Error('Không tìm thấy phiếu ' + id);
+}
+
+/* ============================ BÁO CÁO ============================ */
+
+function orders_() {
+  return rows_(SHEET.DH).filter(function (r) { return r[DH.ID]; }).map(function (r) {
+    return {
+      kind: 'order', id: String(r[DH.ID]), date: dateStr_(r[DH.NGAY]), customer: String(r[DH.KHACH]).trim(),
+      user: String(r[DH.NGUOI] || ''), detail: String(r[DH.CHITIET] || ''), kg: num_(r[DH.KG]), total: num_(r[DH.TIEN]),
+      paid: num_(r[DH.TRA]), debt: num_(r[DH.NO]), status: String(r[DH.TT] || OK), transcript: String(r[DH.LOI] || ''),
+      note: String(r[DH.GHICHU] || ''), created: timeStr_(r[DH.TAO]), createdMs: msOf_(r[DH.TAO]), files: parseFiles_(r[DH.FILES])
+    };
+  });
+}
+
+function payments_() {
+  return rows_(SHEET.TN).filter(function (r) { return r[TN.ID]; }).map(function (r) {
+    return {
+      kind: 'payment', id: String(r[TN.ID]), date: dateStr_(r[TN.NGAY]), customer: String(r[TN.KHACH]).trim(),
+      user: String(r[TN.NGUOI] || ''), amount: num_(r[TN.TIEN]), status: String(r[TN.TT] || OK),
+      transcript: String(r[TN.LOI] || ''), note: String(r[TN.GHICHU] || ''), created: timeStr_(r[TN.TAO]),
+      createdMs: msOf_(r[TN.TAO]), files: parseFiles_(r[TN.FILES])
+    };
+  });
+}
+
+function day_(date) {
+  date = validDate_(date) || todayStr_();
+  const orders = orders_().filter(function (o) { return o.date === date; });
+  const pays = payments_().filter(function (p) { return p.date === date; });
+  const byProd = {};
+  rows_(SHEET.CT).forEach(function (r) {
+    if (dateStr_(r[CT.NGAY]) !== date || String(r[CT.TT] || OK) !== OK) return;
+    const k = String(r[CT.MH]);
+    byProd[k] = byProd[k] || { product: k, unit: String(r[CT.DV]), qty: 0, kg: 0, money: 0 };
+    byProd[k].qty += num_(r[CT.SL]); byProd[k].kg += num_(r[CT.KG]); byProd[k].money += num_(r[CT.TIEN]);
+  });
+  const okO = orders.filter(function (o) { return o.status === OK; });
+  const okP = pays.filter(function (p) { return p.status === OK; });
+  const sum = function (arr, f) { return arr.reduce(function (a, x) { return a + x[f]; }, 0); };
+  const entries = orders.concat(pays).sort(function (a, b) { return b.createdMs - a.createdMs; });
+  return {
+    date: date,
+    totals: {
+      orders: okO.length, kg: round2_(sum(okO, 'kg')), sales: sum(okO, 'total'),
+      paidNow: sum(okO, 'paid'), collected: sum(okP, 'amount'), newDebt: sum(okO, 'debt')
+    },
+    products: Object.keys(byProd).map(function (k) { const x = byProd[k]; x.kg = round2_(x.kg); return x; })
+      .sort(function (a, b) { return a.product.localeCompare(b.product, 'vi'); }),
+    entries: entries
+  };
+}
+
+function debts_() {
+  const map = {};
+  const get = function (n) {
+    if (!map[n]) map[n] = { name: n, opening: 0, bought: 0, paidNow: 0, collected: 0, balance: 0, last: '' };
+    return map[n];
+  };
+  readCustomers_().forEach(function (c) { get(c.name).opening = c.opening; });
+  orders_().forEach(function (o) {
+    if (o.status !== OK || !o.customer) return;
+    const c = get(o.customer);
+    c.bought += o.total; c.paidNow += o.paid;
+    if (o.date > c.last) c.last = o.date;
+  });
+  payments_().forEach(function (p) {
+    if (p.status !== OK || !p.customer) return;
+    get(p.customer).collected += p.amount;
+  });
+  const list = Object.keys(map).map(function (k) {
+    const c = map[k];
+    c.balance = c.opening + c.bought - c.paidNow - c.collected;
+    return c;
+  }).sort(function (a, b) { return b.balance - a.balance; });
+  return { list: list, total: list.reduce(function (a, c) { return a + Math.max(0, c.balance); }, 0) };
+}
+
+function customer_(name) {
+  name = String(name || '').trim();
+  const info = readCustomers_().filter(function (c) { return c.name === name; })[0] ||
+    { name: name, phone: '', address: '', opening: 0, note: '' };
+  const items = orders_().filter(function (o) { return o.customer === name; })
+    .concat(payments_().filter(function (p) { return p.customer === name; }))
+    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdMs - b.createdMs; });
+  let bal = info.opening;
+  items.forEach(function (it) {
+    if (it.status === OK) bal += it.kind === 'order' ? it.total - it.paid : -it.amount;
+    it.balanceAfter = bal;
+  });
+  return { info: info, prices: readPrices_()[name] || {}, balance: bal, items: items.reverse() };
+}
+
+function file_(id) {
+  const f = DriveApp.getFileById(String(id));
+  if (!inRoot_(f)) throw new Error('Không được mở file này.');
+  const b = f.getBlob();
+  return { name: f.getName(), mime: b.getContentType(), base64: Utilities.base64Encode(b.getBytes()) };
+}
+
+/* ============================ DRIVE ============================ */
+
+function rootFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('ROOT_FOLDER');
+  if (id) {
+    try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { }
+  }
+  const f = DriveApp.createFolder('Sổ bán hàng - Ghi âm & Ảnh');
+  props.setProperty('ROOT_FOLDER', f.getId());
+  return f;
+}
+
+function childFolder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function dayFolder_(date) {
+  return childFolder_(childFolder_(rootFolder_(), date.slice(0, 7)), date);
+}
+
+function inRoot_(file) {
+  const rootId = rootFolder_().getId();
+  let level = [file];
+  for (let depth = 0; depth < 4; depth++) {
+    const next = [];
+    for (let i = 0; i < level.length; i++) {
+      const it = level[i].getParents();
+      while (it.hasNext()) {
+        const p = it.next();
+        if (p.getId() === rootId) return true;
+        next.push(p);
+      }
+    }
+    level = next;
+    if (!level.length) break;
+  }
+  return false;
+}
+
+/* ============================ TIỆN ÍCH ============================ */
+
+function num_(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  if (v === null || v === undefined || v === '') return 0;
+  const s = String(v).trim().replace(/\s/g, '');
+  // "1.250.000" → 1250000 ; "47,5" → 47.5
+  const cleaned = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(',', '.');
+  const n = parseFloat(cleaned);
+  return isFinite(n) ? n : 0;
+}
+function round2_(n) { return Math.round(n * 100) / 100; }
+function norm_(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ').trim();
+}
+function splitList_(s) { return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(String); }
+function todayStr_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function nowStr_() { return Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm'); }
+function validDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : ''; }
+function toDate_(s) { return Utilities.parseDate(s, TZ, 'yyyy-MM-dd'); }
+function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime()); }
+function dateStr_(v) {
+  if (isDate_(v)) return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  const s = String(v || '').trim();
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  m = s.match(/^\d{4}-\d{2}-\d{2}/);
+  return m ? m[0] : '';
+}
+function timeStr_(v) { return isDate_(v) ? Utilities.formatDate(v, TZ, 'HH:mm') : ''; }
+function msOf_(v) { return isDate_(v) ? v.getTime() : 0; }
+function parseFiles_(v) {
+  try { const f = JSON.parse(v || '{}'); return { audio: f.audio || '', photos: f.photos || [] }; }
+  catch (e) { return { audio: '', photos: [] }; }
+}
+function fmtNum_(n) {
+  const r = round2_(n);
+  const parts = String(r).split('.');
+  return parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (parts[1] ? ',' + parts[1] : '');
+}
+function fmtMoney_(n) { return fmtNum_(Math.round(n)) + 'đ'; }
+function cleanMime_(m) { return String(m || '').split(';')[0].trim().toLowerCase(); }
+function extOf_(mime) {
+  return ({ 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/ogg': 'ogg',
+            'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+            'image/heic': 'heic' })[mime] || 'bin';
+}

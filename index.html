@@ -449,11 +449,11 @@ async function onRecStop() {
     const audioUrl = URL.createObjectURL(blob);
     if (r.draft) {
       openDraft(fromServerDraft(r.draft, r.audioId, audioUrl));
-      micState('idle');
     } else {
-      openDraft(emptyDraft('order', { audioId: r.audioId, audioUrl, unsure: 'AI chưa đọc được ghi âm (' + (r.aiError || 'không rõ lỗi') + '). Ghi âm vẫn được lưu – nghe lại rồi nhập tay giúp nhé.' }));
-      micState('idle');
+      openDraft(emptyDraft('order', { audioId: r.audioId, audioUrl, wav, aiFailed: true,
+        unsure: 'AI chưa đọc được ghi âm: ' + (r.aiError || 'không rõ lỗi') + ' Ghi âm vẫn được lưu – bấm "Cho AI nghe lại", hoặc nghe rồi nhập tay.' }));
     }
+    micState('idle');
   } catch (e) {
     micState('idle', e.message);
   }
@@ -608,6 +608,7 @@ function renderForm() {
     if (dr.transcript) h += `<div class="heard"><i>AI nghe được:</i>“${esc(dr.transcript)}”</div>`;
     if (dr.unsure) h += `<div class="note w">⚠ ${esc(dr.unsure)}</div>`;
     if (dr.audioUrl) h += `<audio controls preload="metadata" src="${dr.audioUrl}"></audio>`;
+    if (dr.aiFailed && dr.audioId) h += `<button class="btn pri" id="retryAI" style="width:100%;margin-top:10px">🔄 Cho AI nghe lại</button>`;
     h += `</div>`;
   }
 
@@ -763,6 +764,20 @@ function bindForm() {
     ai.onblur = () => { ai.value = moneyIn(dr.amount); };
   }
 
+  const ra = $('#retryAI');
+  if (ra) ra.onclick = async () => {
+    ra.disabled = true; ra.innerHTML = '<span class="spin"></span> AI đang nghe lại…';
+    try {
+      const r = await api('parseVoice', { date: dr.date || todayStr(), audioId: dr.audioId, wav: dr.wav ? { base64: dr.wav } : null });
+      if (r.draft) {
+        const nd = fromServerDraft(r.draft, dr.audioId, dr.audioUrl);
+        nd.photos = dr.photos; nd.note = nd.note || dr.note;
+        openDraft(nd);
+      } else {
+        dr.unsure = 'AI vẫn chưa đọc được: ' + (r.aiError || 'không rõ lỗi'); renderForm();
+      }
+    } catch (e) { dr.unsure = e.message; renderForm(); }
+  };
   $('#addPhoto').onclick = () => $('#photoInput').click();
   $$('[data-rmph]').forEach(b => b.onclick = () => { dr.photos.splice(+b.dataset.rmph, 1); renderForm(); });
   $('#dropBtn').onclick = dropDraft;
