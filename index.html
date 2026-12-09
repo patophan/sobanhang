@@ -366,7 +366,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10b';
+const BUILD = '2026-12-10c';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1357,19 +1357,38 @@ function renderDebts(q = '') {
       <small class="mini">Bấm “Gửi sổ” ở từng nhà để gửi bảng tổng nợ tháng này. Đã gửi ${nSent}/${d.list.length} nhà.</small></div>
     <input class="in" id="debtQ" placeholder="🔍 Tìm nhà…" value="${esc(q)}" style="margin-bottom:10px">`;
   const nq = norm(q);
-  const list = d.list.filter(c => !nq || norm(c.name).includes(nq));
-  h += list.length ? list.map(c => `<div class="debtrow" data-c="${esc(c.name)}"><div><b>${esc(c.name)}</b>
-      <small>${c.last ? 'Bán hàng gần nhất ' + fmtDate(c.last) : 'Chưa bán hàng qua app'}</small></div>
-      <div style="text-align:right"><div class="v${c.balance > 0 ? '' : ' zero'}">${c.balance > 0 ? fmtMoney(c.balance) : c.balance < 0 ? 'Trả dư ' + fmtMoney(-c.balance) : 'Hết nợ'}</div>
-      ${sm[c.name] ? `<small style="color:var(--green)">✅ Đã gửi ${esc(sm[c.name].time)}</small>` : ''}
-      <button class="btn sm${sm[c.name] ? '' : ' pri'}" data-sendno="${esc(c.name)}" style="margin-top:4px">${sm[c.name] ? '↻ Gửi lại' : '📤 Gửi sổ'}</button></div></div>`).join('')
-    : '<div class="empty">Không thấy nhà nào.</div>';
+  const tab = S.debtTab || 'no';
+  const paidList = d.list.filter(c => c.balance <= 0), oweList = d.list.filter(c => c.balance > 0);
+  h += `<div class="seg" style="margin:0 0 10px"><button data-dbt="no" class="${tab === 'no' ? 'on' : ''}">🔴 Đang nợ (${oweList.length})</button>
+    <button data-dbt="xong" class="${tab === 'xong' ? 'on' : ''}">✅ Đã trả nợ xong (${paidList.length})</button></div>`;
+  const list = (tab === 'no' ? oweList : paidList).filter(c => !nq || norm(c.name).includes(nq));
+  h += list.length ? list.map(c => `<div class="debtrow" data-c="${esc(c.name)}" style="flex-wrap:wrap">
+      <div style="flex:1;min-width:0"><b>${esc(c.name)}</b>
+      <small>${c.last ? 'Bán hàng gần nhất ' + fmtDate(c.last) : 'Chưa bán hàng qua app'}</small>
+      ${sm[c.name] ? `<small style="color:var(--green)">✅ Đã gửi sổ ${esc(sm[c.name].time)}</small>` : ''}</div>
+      <div class="v${c.balance > 0 ? '' : ' zero'}">${c.balance > 0 ? fmtMoney(c.balance) : c.balance < 0 ? 'Trả dư ' + fmtMoney(-c.balance) : '✅ Hết nợ'}</div>
+      <div style="display:flex;gap:6px;width:100%;margin-top:8px">
+        ${c.balance > 0 ? `<button class="btn sm" data-payall="${esc(c.name)}" data-amt="${c.balance}" style="flex:1">☑️ Đã thanh toán hết</button>` : ''}
+        <button class="btn sm${sm[c.name] ? '' : ' pri'}" data-sendno="${esc(c.name)}" style="flex:1">${sm[c.name] ? '↻ Gửi lại sổ' : '📤 Gửi sổ'}</button></div></div>`).join('')
+    : `<div class="empty">${tab === 'no' ? 'Không có nhà nào đang nợ.' : 'Chưa có nhà nào trả hết nợ.'}</div>`;
   $('#debtBody').innerHTML = h;
   const qi = $('#debtQ');
   qi.oninput = () => { const v = qi.value; renderDebts(v); const n = $('#debtQ'); n.focus(); n.setSelectionRange(v.length, v.length); };
   $$('.debtrow').forEach(r => r.onclick = () => openCustomer(r.dataset.c));
   $$('[data-sendno]').forEach(b => b.onclick = ev => { ev.stopPropagation(); sendInvoice('no', b.dataset.sendno, mk, () => renderDebts($('#debtQ')?.value || '')); });
   $('#debtMonth').onchange = e => { if (e.target.value) { S.debtMonth = e.target.value; renderDebts(q); } };
+  $$('[data-dbt]').forEach(b => b.onclick = () => { S.debtTab = b.dataset.dbt; renderDebts(q); });
+  $$('[data-payall]').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    const name = b.dataset.payall, amt = +b.dataset.amt;
+    const ok = await confirmBox('Đã thanh toán hết?', `Ghi thu nợ ${fmtMoney(amt)} của ${name} hôm nay (${fmtDate(todayStr())}). Nhà này sẽ chuyển sang mục “Đã trả nợ xong”.`, '✓ Đã trả hết');
+    if (!ok) return;
+    try {
+      await api('save', { entry: { type: 'payment', date: todayStr(), customer: name, user: S.user, amount: amt, note: 'Trả hết nợ' }, savePrices: {} });
+      toast('✅ ' + name + ' đã trả hết nợ ' + fmtMoney(amt));
+      delete custCache[name]; loadDebts(); loadInit().catch(() => {});
+    } catch (e) { toast(e.message); }
+  });
 }
 $('#backDebt').onclick = () => go('no');
 
@@ -1899,8 +1918,20 @@ const money0 = n => (n < 0 ? '−' : '') + fmtNum(Math.round(Math.abs(n)));
 
 /** Các dòng của 1 phiếu lấy hàng: tên + SL + giá + thành tiền */
 function invLines(o) {
-  return (o.lines || []).map(l => {
+  const out = [];
+  (o.lines || []).forEach(l => {
     const p = prodOf(l.product);
+    // Chun có kg từng bao → mỗi bao một dòng (không cộng gộp)
+    if (p && isBag(p) && l.bags && l.bags.length > 1) {
+      l.bags.forEach((kg, i) => out.push({ name: `${l.product} – bao ${i + 1}`, qty: fmtNum(r2(kg)) + ' kg', price: fmtNum(l.price), amount: Math.round(kg * l.price) }));
+      return;
+    }
+    out.push(invLine(l, p));
+  });
+  return out;
+}
+function invLine(l, p) {
+  {
     const bag = p && isBag(p);
     const cnt = bag ? (l.bags.length || l.qty) : l.qty;
     const unit = bag ? 'bao' : (l.unit || p?.unit || 'bịch');
@@ -1909,7 +1940,7 @@ function invLines(o) {
       name: l.product + (cnt && kg !== cnt ? ` (${fmtNum(cnt)} ${unit})` : ''),
       qty: fmtNum(r2(kg)) + (l.kg ? ' kg' : ''), price: fmtNum(l.price), amount: Math.round(kg * l.price)
     };
-  });
+  }
 }
 
 /** Tính nợ cũ trước ngày `from`, các dòng trong khoảng [from, to], và nợ sau cùng. */
