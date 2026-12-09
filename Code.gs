@@ -44,6 +44,7 @@ function onOpen() {
     .addItem('3. Kiểm tra kết nối AI', 'kiemTraAI')
     .addSeparator()
     .addItem('Cập nhật cột bảng giá theo mặt hàng', 'dongBoBangGia')
+    .addItem('Sửa link ghi âm/ảnh và công thức công nợ', 'suaLoiSheet')
     .addToUi();
 }
 
@@ -154,13 +155,13 @@ function buildFormulaSheets_(ss) {
   cn.getRange(1, 1, 1, 7).setValues([['Khách', 'Nợ đầu kỳ', 'Tổng mua', 'Trả ngay khi mua', 'Thu nợ', 'CÒN NỢ', 'Mua gần nhất']])
     .setFontWeight('bold').setBackground('#fde7e9');
   cn.setFrozenRows(1);
-  cn.getRange('A2').setFormula('=IFERROR(SORT(UNIQUE(FILTER(KhachHang!A2:A, KhachHang!A2:A<>""))),)');
-  cn.getRange('B2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(KhachHang!D2:D, KhachHang!A2:A, k))))');
-  cn.getRange('C2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!G2:G, DonHang!C2:C, k, DonHang!J2:J, "OK"))))');
-  cn.getRange('D2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!H2:H, DonHang!C2:C, k, DonHang!J2:J, "OK"))))');
-  cn.getRange('E2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(ThuNo!D2:D, ThuNo!C2:C, k, ThuNo!F2:F, "OK"))))');
-  cn.getRange('F2').setFormula('=ARRAYFORMULA(IF(A2:A="",, B2:B + C2:C - D2:D - E2:E))');
-  cn.getRange('G2').setFormula('=MAP(A2:A, LAMBDA(k, IF(k="",, LET(d, MAXIFS(DonHang!B2:B, DonHang!C2:C, k, DonHang!J2:J, "OK"), IF(d=0,, d)))))');
+  cn.getRange('A2').setFormula(fx_(ss, '=IFERROR(SORT(UNIQUE(FILTER(KhachHang!A2:A, KhachHang!A2:A<>""))),)'));
+  cn.getRange('B2').setFormula(fx_(ss, '=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(KhachHang!D2:D, KhachHang!A2:A, k))))'));
+  cn.getRange('C2').setFormula(fx_(ss, '=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!G2:G, DonHang!C2:C, k, DonHang!J2:J, "OK"))))'));
+  cn.getRange('D2').setFormula(fx_(ss, '=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(DonHang!H2:H, DonHang!C2:C, k, DonHang!J2:J, "OK"))))'));
+  cn.getRange('E2').setFormula(fx_(ss, '=MAP(A2:A, LAMBDA(k, IF(k="",, SUMIFS(ThuNo!D2:D, ThuNo!C2:C, k, ThuNo!F2:F, "OK"))))'));
+  cn.getRange('F2').setFormula(fx_(ss, '=ARRAYFORMULA(IF(A2:A="",, B2:B + C2:C - D2:D - E2:E))'));
+  cn.getRange('G2').setFormula(fx_(ss, '=MAP(A2:A, LAMBDA(k, IF(k="",, LET(d, MAXIFS(DonHang!B2:B, DonHang!C2:C, k, DonHang!J2:J, "OK"), IF(d=0,, d)))))'));
   cn.getRange('B2:F').setNumberFormat('#,##0');
   cn.getRange('F2:F').setFontWeight('bold').setFontColor('#c5221f');
   cn.getRange('G2:G').setNumberFormat('dd/MM/yyyy');
@@ -170,11 +171,62 @@ function buildFormulaSheets_(ss) {
   let ng = ss.getSheetByName(SHEET.NG);
   if (!ng) ng = ss.insertSheet(SHEET.NG);
   ng.clear();
-  ng.getRange('A1').setFormula(
+  ng.getRange('A1').setFormula(fx_(ss,
     '=QUERY(DonHang!A:J, "select B, count(A), sum(F), sum(G), sum(H), sum(I) where J = \'OK\' group by B order by B desc ' +
-    'label B \'Ngày\', count(A) \'Số đơn\', sum(F) \'Tổng kg\', sum(G) \'Doanh số\', sum(H) \'Thu ngay\', sum(I) \'Nợ mới\'", 1)');
+    'label B \'Ngày\', count(A) \'Số đơn\', sum(F) \'Tổng kg\', sum(G) \'Doanh số\', sum(H) \'Thu ngay\', sum(I) \'Nợ mới\'", 1)'));
   ng.getRange('A2:A').setNumberFormat('dd/MM/yyyy');
   ng.getRange('D2:F').setNumberFormat('#,##0');
+}
+
+/** Sheet tiếng Việt dùng dấu ";" giữa các tham số. Tự nhận ra và đổi dấu "," ngoài ngoặc kép. */
+let SEP_CACHE_ = null;
+function fx_(ss, f) {
+  if (SEP_CACHE_ === null) {
+    const sh = ss.insertSheet('_thu_cong_thuc');
+    try {
+      sh.getRange('A1').setFormula('=SUM(1,2)');
+      SpreadsheetApp.flush();
+      SEP_CACHE_ = sh.getRange('A1').getValue() === 3 ? ',' : ';';
+    } catch (e) { SEP_CACHE_ = ';'; }
+    finally { ss.deleteSheet(sh); }
+  }
+  if (SEP_CACHE_ === ',') return f;
+  let out = '', inQ = false;
+  for (let i = 0; i < f.length; i++) {
+    const c = f[i];
+    if (c === '"') inQ = !inQ;
+    out += (c === ',' && !inQ) ? ';' : c;
+  }
+  return out;
+}
+
+/** Gắn link vào ô (không dùng công thức, nên không phụ thuộc ngôn ngữ Sheet). */
+function setLink_(sh, row, col, url, label) {
+  const cell = sh.getRange(row, col);
+  if (!url) { cell.setValue(''); return; }
+  cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(label).setLinkUrl(url).build());
+}
+
+/** Sửa lại link Nghe/Ảnh của các dòng cũ và dựng lại công thức CongNo, TheoNgay. Chạy 1 lần. */
+function suaLoiSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  buildFormulaSheets_(ss);
+  [[SHEET.DH, DH.AUDIO, DH.ANH, DH.FILES], [SHEET.TN, TN.AUDIO, TN.ANH, TN.FILES]].forEach(function (t) {
+    const sh = sheet_(t[0]);
+    rows_(t[0]).forEach(function (r, i) {
+      const f = parseFiles_(r[t[3]]);
+      relink_(sh, i + 2, t[1] + 1, t[2] + 1, f);
+    });
+  });
+  try { SpreadsheetApp.getUi().alert('Đã sửa xong link ghi âm/ảnh và công thức công nợ.'); } catch (e) { }
+}
+
+function relink_(sh, row, audioCol, photoCol, files) {
+  let aUrl = '', pUrl = '';
+  try { if (files.audio) aUrl = DriveApp.getFileById(files.audio).getUrl(); } catch (e) { }
+  try { if (files.photos.length) pUrl = DriveApp.getFileById(files.photos[0]).getUrl(); } catch (e) { }
+  setLink_(sh, row, audioCol, aUrl, 'Nghe');
+  setLink_(sh, row, photoCol, pUrl, 'Ảnh (' + files.photos.length + ')');
 }
 
 /** Thêm cột vào BangGia cho mọi mặt hàng đang bán, và hàng cho mọi khách. */
@@ -641,7 +693,6 @@ function save_(p) {
         f.setName(label + ' - ghi âm.' + (f.getName().split('.').pop() || 'm4a'));
         f.moveTo(folder);
         fileIds.audio = f.getId();
-        audioCell = '=HYPERLINK("' + f.getUrl() + '", "Nghe")';
       }
     } catch (err) { /* file đã bị xóa */ }
   }
@@ -652,8 +703,7 @@ function save_(p) {
       label + ' - ảnh ' + (i + 1) + '.' + extOf_(mime)));
     fileIds.photos.push(f.getId());
   });
-  const photoCell = fileIds.photos.length
-    ? '=HYPERLINK("' + DriveApp.getFileById(fileIds.photos[0]).getUrl() + '", "Ảnh (' + fileIds.photos.length + ')")' : '';
+  const photoCell = '';
 
   const dateVal = toDate_(date);
   const transcript = String(e.transcript || '');
@@ -664,7 +714,9 @@ function save_(p) {
     if (!(amount > 0)) throw new Error('Số tiền thu phải lớn hơn 0.');
     const sh = sheet_(SHEET.TN);
     const row = [id, dateVal, customer, amount, user, OK, audioCell, photoCell, transcript, note, now, JSON.stringify(fileIds)];
-    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    const at = sh.getLastRow() + 1;
+    sh.getRange(at, 1, 1, row.length).setValues([row]);
+    relink_(sh, at, TN.AUDIO + 1, TN.ANH + 1, fileIds);
     return { ok: true, id: id, summary: customer + ' trả ' + fmtMoney_(amount) };
   }
 
@@ -693,7 +745,9 @@ function save_(p) {
 
   const dh = sheet_(SHEET.DH);
   const row = [id, dateVal, customer, user, detail, totalKg, total, paid, total - paid, OK, audioCell, photoCell, transcript, note, now, JSON.stringify(fileIds)];
-  dh.getRange(dh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  const at = dh.getLastRow() + 1;
+  dh.getRange(at, 1, 1, row.length).setValues([row]);
+  relink_(dh, at, DH.AUDIO + 1, DH.ANH + 1, fileIds);
 
   const ct = sheet_(SHEET.CT);
   const ctRows = lines.map(function (l) {
