@@ -11,7 +11,7 @@
 const TZ = 'Asia/Ho_Chi_Minh';
 
 const SHEET = {
-  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', LSS: 'LichSuSua', ND: 'NguoiDung', DH: 'DonHang',
+  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', LSS: 'LichSuSua', ND: 'NguoiDung', GUI: 'DaGuiKhach', DH: 'DonHang',
   CT: 'ChiTiet', TN: 'ThuNo', CN: 'CongNo', NG: 'TheoNgay', CD: 'CaiDat'
 };
 
@@ -21,6 +21,7 @@ const HEADERS = {
   BangGiaChung: ['Mặt hàng', 'Giá sỉ 1', 'Giá sỉ 2', 'Giá lẻ 1', 'Giá lẻ 2'],
   GiaRieng:  ['Khách  \\  Giá riêng/kg'],
   LichSuGia: ['Thời gian', 'Người', 'Kiểu', 'Mặt hàng', 'Áp cho', 'Giá cũ', 'Giá mới'],
+  DaGuiKhach: ['Thời gian', 'Người gửi', 'Loại phiếu', 'Kỳ / ngày', 'Khách'],
   NguoiDung: ['Tên', 'Mã PIN riêng', 'Được sửa phiếu cũ', 'Ghi chú'],
   LichSuSua: ['Thời gian', 'Người', 'Hành động', 'Mã phiếu', 'Khách', 'Nội dung', 'Dữ liệu cũ (để hoàn tác)', 'Đã hoàn tác'],
   DonHang:   ['Mã đơn', 'Ngày', 'Khách', 'Người ghi', 'Chi tiết', 'Tổng kg', 'Tổng tiền', 'Trả ngay', 'Ghi nợ', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
@@ -253,7 +254,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v9') return;
+  if (cache.get('schema') === 'v10') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -277,6 +278,7 @@ function ensureSchema_() {
   if (st['Mô hình AI dự phòng'] === undefined) setSetting_('Mô hình AI dự phòng', 'gemini-flash-lite-latest', 'Dùng khi mô hình chính quá tải. Để nguyên nếu không rõ.');
   ensureSheet_(ss, SHEET.LSS, HEADERS.LichSuSua);
   migrateUsers_(ss);
+  ensureSheet_(ss, SHEET.GUI, HEADERS.DaGuiKhach);
   MEMO_ = {};
   dongBoBangGia();
   if (isNewBgc) {
@@ -287,7 +289,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v9', 21600);
+  cache.put('schema', 'v10', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -725,8 +727,10 @@ function handle_(req) {
     case 'edit':       return withLock_(function () { return edit_(p); });
     case 'undo':       return withLock_(function () { return undo_(p); });
     case 'history':    return { ok: true, items: history_(p) };
-    case 'day':        return Object.assign({ ok: true }, cached_('day:' + (validDate_(p.date) || todayStr_()), function () { return day_(p.date); }));
-    case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_));
+    case 'day':        { const dd = validDate_(p.date) || todayStr_();
+                         return Object.assign({ ok: true }, cached_('day:' + dd, function () { return day_(dd); }), { sent: cached_('sent', sent_).hd[dd] || {} }); }
+    case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_), { sent: cached_('sent', sent_).no });
+    case 'markSent':   return withLock_(function () { return markSent_(p); });
     case 'report':     return Object.assign({ ok: true }, cached_('rep:' + p.from + ':' + p.to, function () { return report_(p); }));
     case 'customer':   return Object.assign({ ok: true }, cached_('cust:' + String(p.name || '').slice(0, 80), function () { return customer_(p.name); }));
     case 'setPrices':  return withLock_(function () { setOverrides_(p.customer, p.prices || {}, p.user); return { ok: true }; });
@@ -2002,4 +2006,30 @@ function chanDoanAI() {
     } catch (e) { msg = e.message; }
     Logger.log(t[0] + ' ' + JSON.stringify(t[1]) + ' => ' + code + ' trong ' + (Date.now() - s) + 'ms ' + (code === 200 ? '' : msg));
   });
+}
+
+
+/* ======================= ĐÃ GỬI PHIẾU CHO KHÁCH ======================= */
+/** { hd: { 'yyyy-MM-dd': { khách: 'HH:mm dd/MM · người' } }, no: { 'yyyy-MM': {...} } } */
+function sent_() {
+  const out = { hd: {}, no: {} };
+  if (!sheet_(SHEET.GUI)) return out;
+  rows_(SHEET.GUI).forEach(function (r) {
+    const kind = /bảng/i.test(String(r[2])) ? 'no' : 'hd';
+    const key = isDate_(r[3]) ? (kind === 'no' ? Utilities.formatDate(r[3], TZ, 'yyyy-MM') : dateStr_(r[3])) : String(r[3]).replace(/^'/, '').trim();
+    const cus = String(r[4] || '').trim();
+    if (!key || !cus) return;
+    const t = isDate_(r[0]) ? Utilities.formatDate(r[0], TZ, 'HH:mm dd/MM') : String(r[0]);
+    const m = out[kind][key] = out[kind][key] || {};
+    m[cus] = { time: t, user: String(r[1] || ''), n: ((m[cus] && m[cus].n) || 0) + 1 };
+  });
+  return out;
+}
+function markSent_(p) {
+  const kind = p.kind === 'no' ? 'no' : 'hd';
+  const key = String(p.key || '').trim(), cus = String(p.customer || '').trim();
+  if (!cus || !(kind === 'no' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/).test(key)) throw new Error('Thiếu thông tin phiếu đã gửi.');
+  const sh = sheet_(SHEET.GUI) || ensureSheet_(ss_(), SHEET.GUI, HEADERS.DaGuiKhach);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[new Date(), String(p.user || ''), kind === 'no' ? 'Bảng tổng nợ' : 'Hóa đơn', "'" + key, cus]]);
+  return { ok: true, time: Utilities.formatDate(new Date(), TZ, 'HH:mm dd/MM') };
 }
