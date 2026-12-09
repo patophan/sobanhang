@@ -11,7 +11,7 @@
 const TZ = 'Asia/Ho_Chi_Minh';
 
 const SHEET = {
-  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', DH: 'DonHang',
+  SP: 'SanPham', KH: 'KhachHang', GR: 'GiaRieng', BGC: 'BangGiaChung', LS: 'LichSuGia', LSS: 'LichSuSua', DH: 'DonHang',
   CT: 'ChiTiet', TN: 'ThuNo', CN: 'CongNo', NG: 'TheoNgay', CD: 'CaiDat'
 };
 
@@ -21,6 +21,7 @@ const HEADERS = {
   BangGiaChung: ['Mặt hàng', 'Giá sỉ 1', 'Giá sỉ 2', 'Giá lẻ 1', 'Giá lẻ 2'],
   GiaRieng:  ['Khách  \\  Giá riêng/kg'],
   LichSuGia: ['Thời gian', 'Người', 'Kiểu', 'Mặt hàng', 'Áp cho', 'Giá cũ', 'Giá mới'],
+  LichSuSua: ['Thời gian', 'Người', 'Hành động', 'Mã phiếu', 'Khách', 'Nội dung', 'Dữ liệu cũ (để hoàn tác)', 'Đã hoàn tác'],
   DonHang:   ['Mã đơn', 'Ngày', 'Khách', 'Người ghi', 'Chi tiết', 'Tổng kg', 'Tổng tiền', 'Trả ngay', 'Ghi nợ', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
   ChiTiet:   ['Mã đơn', 'Ngày', 'Khách', 'Mặt hàng', 'Số lượng', 'Đơn vị', 'Kg', 'Giá/kg', 'Thành tiền', 'Kg từng bao', 'Trạng thái'],
   ThuNo:     ['Mã phiếu', 'Ngày', 'Khách', 'Số tiền', 'Người ghi', 'Trạng thái', 'Ghi âm', 'Ảnh', 'Lời nói (AI nghe)', 'Ghi chú', 'Tạo lúc', 'File IDs'],
@@ -251,7 +252,7 @@ function migrateOld_(ss) {
 /** Đảm bảo Sheet có đủ trang/cột cho bản mới. Chạy tự động, nhớ 6 tiếng. */
 function ensureSchema_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('schema') === 'v7') return;
+  if (cache.get('schema') === 'v8') return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   migrateOld_(ss);
   ensureSheet_(ss, SHEET.GR, HEADERS.GiaRieng);
@@ -273,6 +274,11 @@ function ensureSchema_() {
   const st = getSettings_();
   if (String(st['Mô hình AI'] || '').trim() === 'gemini-flash-latest') setSetting_('Mô hình AI', 'gemini-2.5-flash');
   if (st['Mô hình AI dự phòng'] === undefined) setSetting_('Mô hình AI dự phòng', 'gemini-flash-lite-latest', 'Dùng khi mô hình chính quá tải. Để nguyên nếu không rõ.');
+  ensureSheet_(ss, SHEET.LSS, HEADERS.LichSuSua);
+  // Ô cài đặt "Người được sửa phiếu cũ" (tên điền trên Sheet, không để trong code)
+  if (getSettings_()['Người được sửa phiếu cũ'] === undefined) {
+    setSetting_('Người được sửa phiếu cũ', '', 'Tên những người được sửa/hủy mọi phiếu (cả ngày cũ) và hoàn tác, cách nhau dấu phẩy. Người khác chỉ hủy được phiếu của mình trong ngày.');
+  }
   MEMO_ = {};
   dongBoBangGia();
   if (isNewBgc) {
@@ -283,7 +289,7 @@ function ensureSchema_() {
     l.getRange('A2:A').setNumberFormat('dd/MM/yyyy HH:mm');
     l.getRange('F2:G').setNumberFormat('#,##0');
   }
-  cache.put('schema', 'v7', 21600);
+  cache.put('schema', 'v8', 21600);
 }
 
 /** Đồng bộ bảng giá:
@@ -714,6 +720,9 @@ function handle_(req) {
     case 'discard':    return discard_(p);
     case 'save':       return withLock_(function () { return save_(p); });
     case 'cancel':     return withLock_(function () { return cancel_(p); });
+    case 'edit':       return withLock_(function () { return edit_(p); });
+    case 'undo':       return withLock_(function () { return undo_(p); });
+    case 'history':    return { ok: true, items: history_(p) };
     case 'day':        return Object.assign({ ok: true }, cached_('day:' + (validDate_(p.date) || todayStr_()), function () { return day_(p.date); }));
     case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_));
     case 'report':     return Object.assign({ ok: true }, cached_('rep:' + p.from + ':' + p.to, function () { return report_(p); }));
@@ -806,6 +815,7 @@ function getSettings_() {
 
 function setSetting_(key, value, note) {
   try { CacheService.getScriptCache().remove('settings'); } catch (e) { }
+  delete MEMO_['settings']; delete MEMO_['rows:' + SHEET.CD];
   const sh = sheet_(SHEET.CD);
   const data = rows_(SHEET.CD);
   for (let i = 0; i < data.length; i++) {
@@ -1047,6 +1057,7 @@ function initData_() {
   return {
     shop: s['Tên xưởng'] || '',
     users: splitList_(s['Người dùng']),
+    editors: splitList_(s['Người được sửa phiếu cũ']),
     products: readProducts_(),
     customers: readCustomers_().map(function (c) { return { name: c.name, phone: c.phone, address: c.address, type: c.type }; }),
     priceLists: lp.lists,
@@ -1347,7 +1358,10 @@ function save_(p) {
   const user = String(e.user || '').trim();
   const isPay = e.type === 'payment';
   const now = new Date();
-  const id = (isPay ? 'TN' : 'DH') + Utilities.formatDate(now, TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10);
+  const taken = {};
+  rows_(isPay ? SHEET.TN : SHEET.DH).forEach(function (r) { taken[String(r[0])] = 1; });
+  let id;
+  do { id = (isPay ? 'TN' : 'DH') + Utilities.formatDate(now, TZ, 'yyMMdd-HHmmss') + '-' + ('00' + now.getMilliseconds()).slice(-3) + ('0' + Math.floor(Math.random() * 100)).slice(-2); } while (taken[id]);
   const folder = dayFolder_(date);
   const label = id + ' ' + customer;
 
@@ -1432,36 +1446,209 @@ function save_(p) {
            summary: customer + ': ' + fmtMoney_(total) + (total - paid > 0 ? ', ghi nợ ' + fmtMoney_(total - paid) : ', đã trả đủ') };
 }
 
+/* ============================ QUYỀN · SỬA · HOÀN TÁC ============================ */
+
+function isEditor_(user) {
+  return splitList_(getSettings_()['Người được sửa phiếu cũ']).indexOf(String(user || '').trim()) >= 0;
+}
+
+/** Tìm phiếu theo mã: trả về {isPay, sheetName, sh, rowIndex(1-based), row} */
+function findEntry_(id) {
+  const isPay = String(id).indexOf('TN') === 0;
+  const name = isPay ? SHEET.TN : SHEET.DH;
+  const sh = sheet_(name);
+  const n = sh.getLastRow();
+  if (n < 2) return null;
+  const ids = sh.getRange(2, 1, n - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) {
+      const row = sh.getRange(i + 2, 1, 1, sh.getLastColumn()).getValues()[0];
+      return { isPay: isPay, name: name, sh: sh, r: i + 2, row: row };
+    }
+  }
+  return null;
+}
+
+/** Người thường: chỉ phiếu của chính mình, ghi trong hôm nay. Hồng/Hùng (danh sách trong CaiDat): mọi phiếu. */
+function checkCanModify_(f, user, action) {
+  if (isEditor_(user)) return;
+  const who = String(f.row[f.isPay ? TN.NGUOI : DH.NGUOI] || '').trim();
+  const tao = f.row[f.isPay ? TN.TAO : DH.TAO];
+  const today = todayStr_();
+  const createdToday = isDate_(tao) ? dateStr_(tao) === today : false;
+  if (who !== String(user || '').trim() || !createdToday) {
+    const eds = splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ');
+    throw new Error('Bạn chỉ được ' + action + ' phiếu của chính mình ghi trong hôm nay. Phiếu này nhờ ' + (eds || 'người quản lý') + ' ' + action + '.');
+  }
+}
+
+function snapshot_(f) {
+  const snap = { isPay: f.isPay, row: f.row.slice(0, f.isPay ? TN.GHICHU + 1 : DH.GHICHU + 1) };
+  if (!f.isPay) snap.ct = rows_(SHEET.CT).filter(function (r) { return String(r[CT.ID]) === String(f.row[0]); });
+  return JSON.stringify(snap);
+}
+
+function logEdit_(user, action, f, content, snap) {
+  const sh = sheet_(SHEET.LSS) || ensureSheet_(ss_(), SHEET.LSS, HEADERS.LichSuSua);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 8).setValues([[new Date(), user || '', action, String(f.row[0]), String(f.row[f.isPay ? TN.KHACH : DH.KHACH] || ''), content, snap || '', '']]);
+}
+
 function cancel_(p) {
   const id = String(p.id || '');
   const who = String(p.user || '');
-  const isPay = id.indexOf('TN') === 0;
-  const name = isPay ? SHEET.TN : SHEET.DH;
-  const ttCol = isPay ? TN.TT : DH.TT;
-  const noteCol = isPay ? TN.GHICHU : DH.GHICHU;
-  const data = rows_(name);
-  const sh = sheet_(name);
-  for (let i = 0; i < data.length; i++) {
-    if (String(data[i][0]) === id) {
-      sh.getRange(i + 2, ttCol + 1).setValue(HUY);
-      const old = String(data[i][noteCol] || '');
-      sh.getRange(i + 2, noteCol + 1).setValue((old ? old + ' | ' : '') + 'Hủy bởi ' + who + ' lúc ' + nowStr_());
-      if (!isPay) {
-        const ct = rows_(SHEET.CT);
-        const cs = sheet_(SHEET.CT);
-        ct.forEach(function (r, j) { if (String(r[CT.ID]) === id) cs.getRange(j + 2, CT.TT + 1).setValue(HUY); });
-      }
-      return { ok: true };
-    }
+  const f = findEntry_(id);
+  if (!f) throw new Error('Không tìm thấy phiếu ' + id);
+  checkCanModify_(f, who, 'hủy');
+  const snap = snapshot_(f);
+  const ttCol = f.isPay ? TN.TT : DH.TT;
+  const noteCol = f.isPay ? TN.GHICHU : DH.GHICHU;
+  f.sh.getRange(f.r, ttCol + 1).setValue(HUY);
+  const old = String(f.row[noteCol] || '');
+  f.sh.getRange(f.r, noteCol + 1).setValue((old ? old + ' | ' : '') + 'Hủy bởi ' + who + ' lúc ' + nowStr_());
+  if (!f.isPay) setCtStatus_(id, HUY);
+  const money = f.isPay ? num_(f.row[TN.TIEN]) : num_(f.row[DH.TIEN]);
+  logEdit_(who, 'Hủy phiếu', f, (f.isPay ? 'Thu nợ ' : 'Đơn ') + fmtMoney_(money) + ' ngày ' + dateStr_(f.row[1]), snap);
+  return { ok: true };
+}
+
+function setCtStatus_(id, st) {
+  const cs = sheet_(SHEET.CT);
+  rows_(SHEET.CT).forEach(function (r, j) { if (String(r[CT.ID]) === id) cs.getRange(j + 2, CT.TT + 1).setValue(st); });
+}
+
+/** Tính lại các dòng hàng (giống lúc ghi sổ). */
+function buildLines_(raw) {
+  const products = readProducts_();
+  const all = allProductRows_();
+  return (raw || []).map(function (l) {
+    const prod = products.filter(function (x) { return x.name === l.product; })[0] ||
+                 all.filter(function (x) { return x.name === l.product; }).map(function (x) { return { name: x.name, unit: x.unit }; })[0];
+    if (!prod) throw new Error('Mặt hàng không có trong danh sách: ' + l.product);
+    const bags = (l.bags || []).map(num_).filter(function (x) { return x > 0; });
+    const kg = round2_(bags.length ? bags.reduce(function (a, b) { return a + b; }, 0) : num_(l.kg));
+    const qty = bags.length ? bags.length : num_(l.qty);
+    const price = Math.round(num_(l.price));
+    if (!(kg > 0)) throw new Error('Thiếu số kg cho ' + prod.name + '.');
+    if (!(price > 0)) throw new Error('Thiếu giá/kg cho ' + prod.name + '.');
+    return { product: prod.name, unit: prod.unit, qty: qty, kg: kg, price: price, money: Math.round(kg * price), bags: bags };
+  });
+}
+
+/** Sửa phiếu (chỉ người trong danh sách "Người được sửa phiếu cũ"). Ghi lại dữ liệu cũ để hoàn tác. */
+function edit_(p) {
+  const id = String(p.id || ''), who = String(p.user || '');
+  if (!isEditor_(who)) throw new Error('Chỉ ' + splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ') + ' được sửa phiếu.');
+  const f = findEntry_(id);
+  if (!f) throw new Error('Không tìm thấy phiếu ' + id);
+  const e = p.entry || {};
+  const customer = String(e.customer || '').trim();
+  if (!customer) throw new Error('Chưa có tên khách.');
+  const date = validDate_(e.date) || dateStr_(f.row[1]);
+  ensureCustomer_(customer, '');
+  const snap = snapshot_(f);
+  const stamp = 'Sửa bởi ' + who + ' lúc ' + nowStr_();
+  if (f.isPay) {
+    const amount = Math.round(num_(e.amount));
+    if (!(amount > 0)) throw new Error('Số tiền thu phải lớn hơn 0.');
+    const old = String(f.row[TN.GHICHU] || '');
+    f.sh.getRange(f.r, TN.NGAY + 1, 1, 3).setValues([[toDate_(date), customer, amount]]);
+    f.sh.getRange(f.r, TN.GHICHU + 1).setValue((e.note !== undefined ? String(e.note) : old) + ' | ' + stamp);
+    logEdit_(who, 'Sửa phiếu', f, 'Thu nợ ' + fmtMoney_(num_(f.row[TN.TIEN])) + ' → ' + fmtMoney_(amount) + (customer !== String(f.row[TN.KHACH]) ? ' · khách ' + f.row[TN.KHACH] + ' → ' + customer : ''), snap);
+    return { ok: true, summary: customer + ' trả ' + fmtMoney_(amount) };
   }
-  throw new Error('Không tìm thấy phiếu ' + id);
+  const lines = buildLines_(e.lines);
+  if (!lines.length) throw new Error('Phiếu chưa có mặt hàng nào.');
+  const total = lines.reduce(function (a, l) { return a + l.money; }, 0);
+  const totalKg = round2_(lines.reduce(function (a, l) { return a + l.kg; }, 0));
+  const paid = e.paidAll ? total : Math.round(num_(e.paid));
+  const detail = lines.map(function (l) {
+    return l.product + ': ' + fmtNum_(l.qty) + ' ' + l.unit + (l.bags.length ? ' (' + l.bags.map(fmtNum_).join(' + ') + ')' : '') + ' = ' + fmtNum_(l.kg) + 'kg × ' + fmtMoney_(l.price);
+  }).join('\n');
+  const dateVal = toDate_(date);
+  f.sh.getRange(f.r, DH.NGAY + 1, 1, 2).setValues([[dateVal, customer]]);
+  f.sh.getRange(f.r, DH.CHITIET + 1, 1, 6).setValues([[detail, totalKg, total, paid, total - paid, OK]]);
+  const old = String(f.row[DH.GHICHU] || '');
+  f.sh.getRange(f.r, DH.GHICHU + 1).setValue((e.note !== undefined ? String(e.note) : old) + ' | ' + stamp);
+  replaceCt_(id, lines.map(function (l) {
+    return [id, dateVal, customer, l.product, l.qty, l.unit, l.kg, l.price, l.money, l.bags.map(fmtNum_).join(' + '), OK];
+  }));
+  logEdit_(who, 'Sửa phiếu', f, 'Đơn ' + fmtMoney_(num_(f.row[DH.TIEN])) + ' → ' + fmtMoney_(total) +
+    (customer !== String(f.row[DH.KHACH]) ? ' · khách ' + f.row[DH.KHACH] + ' → ' + customer : '') +
+    (date !== dateStr_(f.row[DH.NGAY]) ? ' · ngày ' + dateStr_(f.row[DH.NGAY]) + ' → ' + date : ''), snap);
+  return { ok: true, summary: customer + ': ' + fmtMoney_(total) };
+}
+
+/** Xóa các dòng ChiTiet của phiếu rồi ghi các dòng mới. */
+function replaceCt_(id, newRows) {
+  const cs = sheet_(SHEET.CT);
+  const data = rows_(SHEET.CT);
+  for (let j = data.length - 1; j >= 0; j--) if (String(data[j][CT.ID]) === id) cs.deleteRow(j + 2);
+  MEMO_ = {};
+  if (newRows.length) cs.getRange(cs.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+}
+
+function history_(p) {
+  const sh = sheet_(SHEET.LSS);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const n = sh.getLastRow() - 1;
+  const v = sh.getRange(2, 1, n, 8).getValues();
+  const out = [];
+  for (let i = v.length - 1; i >= 0 && out.length < (p.limit || 50); i--) {
+    const r = v[i];
+    out.push({ row: i + 2, time: isDate_(r[0]) ? Utilities.formatDate(r[0], TZ, 'dd/MM/yyyy HH:mm') : String(r[0]), user: String(r[1]), action: String(r[2]),
+               id: String(r[3]), customer: String(r[4]), content: String(r[5]), canUndo: !!r[6] && !r[7], undone: String(r[7] || '') });
+  }
+  return out;
+}
+
+/** Hoàn tác một lần sửa/hủy: trả phiếu về đúng dữ liệu trước đó. */
+function undo_(p) {
+  const who = String(p.user || '');
+  if (!isEditor_(who)) throw new Error('Chỉ ' + splitList_(getSettings_()['Người được sửa phiếu cũ']).join(' hoặc ') + ' được hoàn tác.');
+  const sh = sheet_(SHEET.LSS);
+  const r = Number(p.row);
+  if (!(r >= 2) || r > sh.getLastRow()) throw new Error('Không tìm thấy dòng lịch sử.');
+  const h = sh.getRange(r, 1, 1, 8).getValues()[0];
+  if (h[7]) throw new Error('Thao tác này đã được hoàn tác rồi.');
+  if (!h[6]) throw new Error('Thao tác này không hoàn tác được.');
+  const snap = JSON.parse(h[6]);
+  const id = String(h[3]);
+  const f = findEntry_(id);
+  if (!f) throw new Error('Không tìm thấy phiếu ' + id);
+  const fixDate = function (x) { return (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(x)) ? new Date(x) : x; };
+  const row = snap.row.map(fixDate);
+  if (f.isPay) {
+    f.sh.getRange(f.r, 1, 1, TN.TT + 1).setValues([row.slice(0, TN.TT + 1)]);
+    f.sh.getRange(f.r, TN.GHICHU + 1).setValue(row[TN.GHICHU] || '');
+  } else {
+    f.sh.getRange(f.r, 1, 1, DH.TT + 1).setValues([row.slice(0, DH.TT + 1)]);
+    f.sh.getRange(f.r, DH.GHICHU + 1).setValue(row[DH.GHICHU] || '');
+    replaceCt_(id, (snap.ct || []).map(function (cr) { return cr.map(fixDate); }));
+  }
+  sh.getRange(r, 8).setValue('Đã hoàn tác bởi ' + who + ' lúc ' + nowStr_());
+  logEdit_(who, 'Hoàn tác', f, 'Hoàn tác "' + h[2] + '" lúc ' + (isDate_(h[0]) ? Utilities.formatDate(h[0], TZ, 'dd/MM HH:mm') : h[0]) + ' của ' + h[1], '');
+  return { ok: true };
 }
 
 /* ============================ BÁO CÁO ============================ */
 
+function linesById_() {
+  return memo_('linesById', function () {
+    const m = {};
+    rows_(SHEET.CT).forEach(function (r) {
+      const id = String(r[CT.ID]); if (!id) return;
+      const bags = String(r[CT.KGBAO] || '').split('+').map(num_).filter(function (x) { return x > 0; });
+      (m[id] = m[id] || []).push({ product: String(r[CT.MH]).trim(), qty: num_(r[CT.SL]), unit: String(r[CT.DV] || ''), kg: num_(r[CT.KG]), price: num_(r[CT.GIA]), bags: bags });
+    });
+    return m;
+  });
+}
+
 function orders_() {
+  const lines = linesById_();
   return rows_(SHEET.DH).filter(function (r) { return r[DH.ID]; }).map(function (r) {
     return {
+      lines: lines[String(r[DH.ID])] || [], createdDate: isDate_(r[DH.TAO]) ? dateStr_(r[DH.TAO]) : '',
       kind: 'order', id: String(r[DH.ID]), date: dateStr_(r[DH.NGAY]), customer: String(r[DH.KHACH]).trim(),
       user: String(r[DH.NGUOI] || ''), detail: String(r[DH.CHITIET] || ''), kg: num_(r[DH.KG]), total: num_(r[DH.TIEN]),
       paid: num_(r[DH.TRA]), debt: num_(r[DH.NO]), status: String(r[DH.TT] || OK), transcript: String(r[DH.LOI] || ''),
@@ -1473,6 +1660,7 @@ function orders_() {
 function payments_() {
   return rows_(SHEET.TN).filter(function (r) { return r[TN.ID]; }).map(function (r) {
     return {
+      createdDate: isDate_(r[TN.TAO]) ? dateStr_(r[TN.TAO]) : '',
       kind: 'payment', id: String(r[TN.ID]), date: dateStr_(r[TN.NGAY]), customer: String(r[TN.KHACH]).trim(),
       user: String(r[TN.NGUOI] || ''), amount: num_(r[TN.TIEN]), status: String(r[TN.TT] || OK),
       transcript: String(r[TN.LOI] || ''), note: String(r[TN.GHICHU] || ''), created: timeStr_(r[TN.TAO]),
