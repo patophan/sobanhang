@@ -286,6 +286,7 @@ function ensureSchema_() {
  *  - Dựng lại BangGiaChung theo nhóm, có dòng tiêu đề ngăn cách, giữ nguyên giá đã nhập.
  *  - GiaRieng đủ cột; ô "Loại giá" của khách có danh sách chọn. */
 function dongBoBangGia() {
+  bumpVer_(); MEMO_ON_ = false;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const bgc = ss.getSheetByName(SHEET.BGC);
   if (bgc) {
@@ -637,6 +638,8 @@ function xoaMatHang() {
 function onEdit(e) {
   try {
     if (!e || !e.range) return;
+    bumpVer_();                                  // sửa tay trên Sheet → app lấy dữ liệu mới
+    if (e.range.getSheet().getName() === SHEET.CD) CacheService.getScriptCache().remove('settings');
     const sh = e.range.getSheet();
     // Sửa "Loại giá" ở trang GiaRieng → cập nhật luôn KhachHang
     if (sh.getName() === SHEET.GR && e.range.getColumn() === 2 && e.range.getRow() > 1) {
@@ -700,22 +703,24 @@ function handle_(req) {
   const p = req.payload || {};
   switch (req.action) {
     case 'hello':      return { ok: true, users: splitList_(getSettings_()['Người dùng']), shop: getSettings_()['Tên xưởng'] || '' };
-    case 'init':       return Object.assign({ ok: true }, initData_());
+    case 'init':       return Object.assign({ ok: true }, cached_('init', initData_));
     case 'parseVoice': return Object.assign({ ok: true }, parseVoice_(p));
+    case 'parseText':  return Object.assign({ ok: true }, parseText_(p));
     case 'discard':    return discard_(p);
     case 'save':       return withLock_(function () { return save_(p); });
     case 'cancel':     return withLock_(function () { return cancel_(p); });
-    case 'day':        return Object.assign({ ok: true }, day_(p.date));
-    case 'debts':      return Object.assign({ ok: true }, debts_());
-    case 'customer':   return Object.assign({ ok: true }, customer_(p.name));
+    case 'day':        return Object.assign({ ok: true }, cached_('day:' + (validDate_(p.date) || todayStr_()), function () { return day_(p.date); }));
+    case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_));
+    case 'customer':   return Object.assign({ ok: true }, cached_('cust:' + String(p.name || '').slice(0, 80), function () { return customer_(p.name); }));
     case 'setPrices':  return withLock_(function () { setOverrides_(p.customer, p.prices || {}, p.user); return { ok: true }; });
     case 'setListPrices': return withLock_(function () { return { ok: true, changed: setListPrices_(p.changes, p.user) }; });
     case 'adjustPrices':  return withLock_(function () { return adjustPrices_(p); });
-    case 'priceLog':   return { ok: true, log: priceLog_(p.limit) };
+    case 'priceLog':   return { ok: true, log: cached_('plog', function () { return priceLog_(p.limit); }) };
     case 'setCustomer': return withLock_(function () { return setCustomer_(p); });
     case 'addProduct': return withLock_(function () { return addProduct_(p); });
     case 'removeProduct': return withLock_(function () { return removeProduct_(p); });
     case 'file':       return Object.assign({ ok: true }, file_(p.id));
+    case 'aiPing':     return Object.assign({ ok: true }, aiPing_());
     default: throw new Error('Không rõ yêu cầu: ' + req.action);
   }
 }
@@ -734,26 +739,67 @@ function checkPin_(pin) {
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  MEMO_ON_ = false; MEMO_ = {};
+  try { return fn(); } finally { bumpVer_(); MEMO_ON_ = true; lock.releaseLock(); }
 }
 
 /* ============================ ĐỌC DỮ LIỆU ============================ */
 
-function sheet_(name) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name); }
+let SS_ = null;
+function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
+function sheet_(name) { return ss_().getSheetByName(name); }
+
+/* Nhớ tạm trong 1 lần chạy (chỉ khi chỉ đọc). Khi ghi dữ liệu thì tắt nhớ tạm. */
+let MEMO_ = {}, MEMO_ON_ = true;
+function memo_(key, fn) {
+  if (!MEMO_ON_) return fn();
+  if (!(key in MEMO_)) MEMO_[key] = fn();
+  return MEMO_[key];
+}
 
 function rows_(name) {
-  const sh = sheet_(name);
-  if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  return memo_('rows:' + name, function () {
+    const sh = sheet_(name);
+    if (!sh || sh.getLastRow() < 2) return [];
+    return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  });
+}
+
+/* Phiên bản dữ liệu: đổi mỗi khi có ghi (app hoặc sửa tay trên Sheet) → bộ nhớ tạm cũ tự hết hiệu lực. */
+function dataVer_() {
+  const c = CacheService.getScriptCache();
+  let v = c.get('ver');
+  if (!v) { v = String(Date.now()); c.put('ver', v, 21600); }
+  return v;
+}
+function bumpVer_() {
+  try { CacheService.getScriptCache().put('ver', String(Date.now()), 21600); } catch (e) { }
+  MEMO_ = {};
+}
+/** Lấy từ bộ nhớ tạm của máy chủ (tối đa 10 phút), không có thì tính rồi cất. */
+function cached_(key, fn) {
+  const c = CacheService.getScriptCache();
+  const k = key + ':' + dataVer_();
+  try { const hit = c.get(k); if (hit) return JSON.parse(hit); } catch (e) { }
+  const val = fn();
+  try { const s = JSON.stringify(val); if (s.length < 95000) c.put(k, s, 600); } catch (e) { }
+  return val;
 }
 
 function getSettings_() {
-  const out = {};
-  rows_(SHEET.CD).forEach(function (r) { if (r[0]) out[String(r[0]).trim()] = r[1]; });
-  return out;
+  return memo_('settings', function () {
+    const c = CacheService.getScriptCache();
+    try { const hit = c.get('settings'); if (hit) return JSON.parse(hit); } catch (e) { }
+    const out = {};
+    const sh = sheet_(SHEET.CD);
+    if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0]) out[String(r[0]).trim()] = r[1]; });
+    try { c.put('settings', JSON.stringify(out), 300); } catch (e) { }
+    return out;
+  });
 }
 
 function setSetting_(key, value, note) {
+  try { CacheService.getScriptCache().remove('settings'); } catch (e) { }
   const sh = sheet_(SHEET.CD);
   const data = rows_(SHEET.CD);
   for (let i = 0; i < data.length; i++) {
@@ -988,7 +1034,7 @@ function ensureCustomer_(name, type) {
 
 function initData_() {
   const s = getSettings_();
-  const d = debts_();
+  const d = cached_('debts', debts_);
   const lp = readListPrices_();
   const balances = {};
   d.list.forEach(function (c) { balances[c.name] = c.balance; });
@@ -1008,6 +1054,7 @@ function initData_() {
 /* ============================ AI: NGHE GHI ÂM ============================ */
 
 function parseVoice_(p) {
+  const t0 = Date.now();
   const date = validDate_(p.date) || todayStr_();
   let audioId = '';
   let aiAudio;
@@ -1030,13 +1077,36 @@ function parseVoice_(p) {
     aiAudio = (p.wav && p.wav.base64) ? { base64: p.wav.base64, mime: 'audio/wav' } : { base64: p.audio.base64, mime: mime };
   }
 
+  const t1 = Date.now();
   let ai;
   try {
     ai = askGeminiForEntry_(aiAudio, date);
   } catch (e) {
-    return { audioId: audioId, aiError: e.message, draft: null };
+    return { audioId: audioId, aiError: e.message, draft: null, timing: { save: t1 - t0, ai: Date.now() - t1, info: LAST_AI_ } };
   }
-  return { audioId: audioId, draft: toDraft_(ai, date) };
+  const t2 = Date.now();
+  const draft = toDraft_(ai, date);
+  return { audioId: audioId, draft: draft, timing: { save: t1 - t0, ai: t2 - t1, after: Date.now() - t2, info: LAST_AI_ } };
+}
+
+/** Đọc chữ (nói qua bàn phím điện thoại hoặc gõ tay) → phiếu nháp. Nhanh hơn nhiều so với gửi ghi âm. */
+function parseText_(p) {
+  const t0 = Date.now();
+  const date = validDate_(p.date) || todayStr_();
+  const text = String(p.text || '').trim();
+  if (!text) throw new Error('Chưa có nội dung.');
+  let ai;
+  try {
+    const out = geminiCall_([{ text: buildPrompt_(date).replace('Nghe đoạn ghi âm tiếng Việt', 'Đọc đoạn chữ tiếng Việt (do người nói đọc qua bàn phím điện thoại, có thể sai chính tả)') +
+      '\n\nĐOẠN CHỮ:\n' + text }], true);
+    ai = parseJsonLoose_(out);
+  } catch (e) {
+    return { aiError: e.message, draft: null, timing: { ai: Date.now() - t0, info: LAST_AI_ } };
+  }
+  const t1 = Date.now();
+  const draft = toDraft_(ai, date);
+  draft.transcript = text;
+  return { draft: draft, timing: { ai: t1 - t0, after: Date.now() - t1, info: LAST_AI_ } };
 }
 
 function discard_(p) {
@@ -1089,7 +1159,7 @@ function buildPrompt_(date) {
     '  "so_tien_thu": số,',
     '  "ghi_chu": "ghi chú thêm nếu có",',
     '  "khong_chac": "những chỗ chưa chắc, hoặc chuỗi rỗng",',
-    '  "loi_noi": "chép lại nguyên văn lời nói"',
+    '  "loi_noi": "chép lại nguyên văn lời nói (nếu là đoạn chữ thì để chuỗi rỗng)"',
     '}'
   ].join('\n');
 }
@@ -1106,6 +1176,8 @@ function geminiText_(prompt) {
   return geminiCall_([{ text: prompt }], false);
 }
 
+let LAST_AI_ = '';
+
 function geminiCall_(parts, wantJson) {
   const key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
   if (!key) throw new Error('Chưa nhập khóa API Gemini (trên Sheet: menu Sổ bán hàng → Nhập khóa API Gemini).');
@@ -1115,7 +1187,7 @@ function geminiCall_(parts, wantJson) {
   const models = [main, main, backup, backup].filter(function (m) { return m; });
   let lastErr = '';
   for (let i = 0; i < models.length; i++) {
-    if (i > 0) Utilities.sleep(i === 1 ? 2000 : 1000);
+    if (i > 0) Utilities.sleep(i === 1 ? 800 : 400);
     const r = geminiOnce_(models[i], key, parts, wantJson);
     if (r.ok) return r.text;
     lastErr = r.error;
@@ -1124,27 +1196,43 @@ function geminiCall_(parts, wantJson) {
   throw new Error(lastErr);
 }
 
+/** Các kiểu cấu hình thử lần lượt: ít suy nghĩ nhất trước (nhanh nhất). Kiểu nào chạy được thì nhớ cho lần sau. */
+const AI_CFGS_ = ['minimal', 'low', 'budget0', 'json', 'none'];
+function aiConfig_(cfg, wantJson) {
+  const gc = {};
+  if (wantJson && cfg !== 'none') gc.responseMimeType = 'application/json';
+  if (cfg === 'minimal' || cfg === 'low') gc.thinkingConfig = { thinkingLevel: cfg };
+  if (cfg === 'budget0') gc.thinkingConfig = { thinkingBudget: 0 };
+  return Object.keys(gc).length ? gc : null;
+}
+
 /** Gọi một lần. Trả về {ok, text} hoặc {ok:false, error, retry}. */
 function geminiOnce_(model, key, parts, wantJson) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  const send = function (withConfig) {
-    const body = { contents: [{ role: 'user', parts: parts }] };
-    if (withConfig && wantJson) body.generationConfig = { responseMimeType: 'application/json' };
-    return UrlFetchApp.fetch(url, {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body)
-    });
-  };
-  let res;
+  const cache = CacheService.getScriptCache();
+  const remembered = cache.get('aicfg:' + model);
+  let order = AI_CFGS_.slice();
+  if (remembered && order.indexOf(remembered) >= 0) order = order.slice(order.indexOf(remembered));
+  let res, used = '';
   try {
-    res = send(true);
-    // Mô hình đời mới có thể từ chối cấu hình cũ → thử lại không kèm cấu hình
-    if (res.getResponseCode() === 400 && wantJson) res = send(false);
+    for (let k = 0; k < order.length; k++) {
+      const body = { contents: [{ role: 'user', parts: parts }] };
+      const gc = aiConfig_(order[k], wantJson);
+      if (gc) body.generationConfig = gc;
+      res = UrlFetchApp.fetch(url, {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body)
+      });
+      used = order[k];
+      if (res.getResponseCode() !== 400) break;      // 400 = mô hình không nhận cấu hình này → thử kiểu sau
+    }
   } catch (e) {
     return { ok: false, retry: true, error: 'Không gọi được AI: ' + e.message };
   }
   const code = res.getResponseCode();
   const txt = res.getContentText();
+  if (code === 200 && used !== remembered) { try { cache.put('aicfg:' + model, used, 21600); } catch (e) { } }
+  LAST_AI_ = model + '/' + used;
   if (code !== 200) {
     let m = txt;
     try { m = JSON.parse(txt).error.message; } catch (e) { }
@@ -1152,7 +1240,6 @@ function geminiOnce_(model, key, parts, wantJson) {
     if (code === 503 || code === 500 || code === 504) msg = 'Máy chủ AI của Google đang quá tải, đã thử lại mà chưa được. Đợi một lát rồi bấm "Cho AI nghe lại".';
     if (code === 429) msg = 'Đã dùng hết lượt AI cho phép (hạn mức). ' + String(m).slice(0, 200);
     if (code === 404) msg = 'Không tìm thấy mô hình "' + model + '". Sửa ô "Mô hình AI" trong trang CaiDat.';
-    // 404 ở mô hình chính vẫn cho chuyển sang mô hình dự phòng
     return { ok: false, retry: code >= 500 || code === 429 || code === 404, error: msg };
   }
   const j = JSON.parse(txt);
@@ -1161,6 +1248,13 @@ function geminiOnce_(model, key, parts, wantJson) {
     ? cand.content.parts.filter(function (p) { return !p.thought; }).map(function (p) { return p.text || ''; }).join('') : '';
   if (!out) return { ok: false, retry: true, error: 'AI không trả lời được đoạn ghi âm này.' };
   return { ok: true, text: out };
+}
+
+/** Đo tốc độ AI (gọi từ app để kiểm tra). */
+function aiPing_() {
+  const t = Date.now();
+  const out = geminiCall_([{ text: 'Trả về JSON {"ok":true}' }], true);
+  return { ms: Date.now() - t, info: LAST_AI_, out: String(out).slice(0, 60) };
 }
 
 function parseJsonLoose_(text) {
@@ -1468,7 +1562,12 @@ function childFolder_(parent, name) {
 }
 
 function dayFolder_(date) {
-  return childFolder_(childFolder_(rootFolder_(), date.slice(0, 7)), date);
+  const c = CacheService.getScriptCache();
+  const id = c.get('folder:' + date);
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { } }
+  const f = childFolder_(childFolder_(rootFolder_(), date.slice(0, 7)), date);
+  try { c.put('folder:' + date, f.getId(), 21600); } catch (e) { }
+  return f;
 }
 
 function inRoot_(file) {

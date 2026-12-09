@@ -252,6 +252,12 @@
           <div class="micmsg" id="micMsg">Bấm để nói</div>
           <div class="micsub" id="micSub"></div>
         </div>
+        <div class="card" style="margin-top:6px">
+          <div style="font-weight:700;font-size:14.5px;margin-bottom:6px">⌨️ Đọc qua bàn phím <span class="mini" style="font-weight:500">(nhanh hơn, không lưu ghi âm)</span></div>
+          <textarea class="in" id="txtIn" rows="3" placeholder="Bấm vào đây rồi bấm nút 🎤 trên bàn phím để đọc…" style="font-size:16px"></textarea>
+          <button class="btn pri" id="txtBtn" style="width:100%;margin-top:8px">Điền phiếu ➜</button>
+          <div class="mini" id="txtSub" style="margin-top:6px;min-height:16px"></div>
+        </div>
         <div class="example">
           <b>Nói giống như đọc cho người ghi sổ, ví dụ:</b><br>
           “Nhà chị Lan, chun 3 phân 2 bao, 45 với 47 rưỡi, túi kính 30 42 năm bịch, trả 2 triệu.”<br>
@@ -396,7 +402,7 @@ function showLogin(msg) {
   $('#loginPin').classList.remove('hidden'); $('#loginUser').classList.add('hidden');
   const e = $('#loginErr'); e.classList.toggle('hidden', !msg); e.textContent = msg || '';
 }
-function logout(msg) { store.del('pin'); S.pin = ''; showLogin(msg); }
+function logout(msg) { store.del('pin'); store.del('init'); S.pin = ''; showLogin(msg); }
 
 $('#pinBtn').onclick = async () => {
   const apiVal = (API_URL || S.api || $('#apiInput').value).trim();
@@ -428,16 +434,22 @@ $('#userChip').onclick = () => {
 };
 
 async function loadInit() {
-  S.data = await api('init');
+  const d = await api('init');
+  S.data = d;
+  store.set('init', JSON.stringify(d));
   $('#shopName').textContent = '📒 ' + (S.data.shop || 'Sổ bán hàng');
+  if (S.view === 'gia') renderGia();
 }
 
 async function startApp() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#userChip').textContent = '👤 ' + S.user;
-  $('#micSub').innerHTML = '<span class="spin"></span>';
+  // Mở ngay bằng dữ liệu đã nhớ trên máy, rồi cập nhật ngầm
+  let cachedOk = false;
+  try { const c = JSON.parse(store.get('init') || 'null'); if (c && c.products) { S.data = c; cachedOk = true; $('#shopName').textContent = '📒 ' + (c.shop || 'Sổ bán hàng'); } } catch (e) {}
+  if (!cachedOk) $('#micSub').innerHTML = '<span class="spin"></span>';
   try { await loadInit(); $('#micSub').textContent = ''; }
-  catch (e) { $('#micSub').textContent = e.message; }
+  catch (e) { if (!cachedOk) $('#micSub').textContent = e.message; else toast('Chưa cập nhật được dữ liệu mới: ' + e.message); }
 }
 
 /* ---------------------- Điều hướng ---------------------- */
@@ -504,13 +516,19 @@ async function onRecStop() {
   const type = (R.rec && R.rec.mimeType) || R.mime || 'audio/mp4';
   const blob = new Blob(R.chunks, { type });
   if (Date.now() - R.t0 < 1200 || blob.size < 1500) { micState('idle', 'Ghi âm quá ngắn, bấm và nói lại nhé.'); return; }
-  micState('busy', 'Thường mất khoảng 5–15 giây');
+  micState('busy', '');
+  const t0 = Date.now();
+  const tick = setInterval(() => { $('#micSub').textContent = `Đang gửi và chờ AI… ${Math.floor((Date.now() - t0) / 1000)} giây`; }, 250);
   try {
     const [b64, wav] = await Promise.all([blobToB64(blob), toWav16k(blob).then(blobToB64).catch(() => null)]);
     const r = await api('parseVoice', { date: todayStr(), audio: { base64: b64, mime: type }, wav: wav ? { base64: wav } : null });
     const audioUrl = URL.createObjectURL(blob);
+    clearInterval(tick);
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
     if (r.draft) {
-      openDraft(fromServerDraft(r.draft, r.audioId, audioUrl));
+      const dr = fromServerDraft(r.draft, r.audioId, audioUrl);
+      dr.timing = secs + 's' + (r.timing ? ` (AI ${(r.timing.ai / 1000).toFixed(1)}s)` : '');
+      openDraft(dr);
     } else {
       openDraft(emptyDraft('order', { audioId: r.audioId, audioUrl, wav, aiFailed: true,
         unsure: 'AI chưa đọc được ghi âm: ' + (r.aiError || 'không rõ lỗi') + ' Ghi âm vẫn được lưu – bấm "Cho AI nghe lại", hoặc nghe rồi nhập tay.' }));
@@ -518,7 +536,7 @@ async function onRecStop() {
     micState('idle');
   } catch (e) {
     micState('idle', e.message);
-  }
+  } finally { clearInterval(tick); }
 }
 
 function blobToB64(blob) {
@@ -615,6 +633,28 @@ function closeDraft() {
 }
 
 $('#manualOrder').onclick = () => openDraft(emptyDraft('order'));
+
+/* ---- Đọc qua bàn phím → AI đọc chữ → phiếu ---- */
+$('#txtBtn').onclick = async () => {
+  const text = $('#txtIn').value.trim();
+  if (!text) { $('#txtSub').textContent = 'Chưa có nội dung. Bấm vào ô trên, bấm 🎤 trên bàn phím rồi đọc.'; return; }
+  const btn = $('#txtBtn'); btn.disabled = true;
+  const t0 = Date.now();
+  const tick = setInterval(() => { btn.innerHTML = `<span class="spin" style="border-top-color:#fff"></span> AI đang đọc… ${Math.floor((Date.now() - t0) / 1000)}s`; }, 250);
+  try {
+    const r = await api('parseText', { date: todayStr(), text });
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    if (r.draft) {
+      const dr = fromServerDraft(r.draft, '', '');
+      dr.timing = secs + 's';
+      openDraft(dr);
+      $('#txtIn').value = ''; $('#txtSub').textContent = '';
+    } else {
+      $('#txtSub').textContent = 'AI chưa đọc được: ' + (r.aiError || 'không rõ lỗi');
+    }
+  } catch (e) { $('#txtSub').textContent = e.message; }
+  finally { clearInterval(tick); btn.disabled = false; btn.textContent = 'Điền phiếu ➜'; }
+};
 $('#manualPay').onclick = () => openDraft(emptyDraft('payment'));
 
 function lineCalc(l) {
@@ -684,7 +724,7 @@ function renderForm() {
 
   if (dr.transcript || dr.unsure || dr.audioUrl) {
     h += `<div class="card">`;
-    if (dr.transcript) h += `<div class="heard"><i>AI nghe được:</i>“${esc(dr.transcript)}”</div>`;
+    if (dr.transcript) h += `<div class="heard"><i>${dr.audioId ? 'AI nghe được' : 'Nội dung đã đọc'}${dr.timing ? ' · ⏱ ' + esc(dr.timing) : ''}:</i>“${esc(dr.transcript)}”</div>`;
     if (dr.unsure) h += `<div class="note w">⚠ ${esc(dr.unsure)}</div>`;
     if (dr.audioUrl) h += `<audio controls preload="metadata" src="${dr.audioUrl}"></audio>`;
     if (dr.aiFailed && dr.audioId) h += `<button class="btn pri" id="retryAI" style="width:100%;margin-top:10px">🔄 Cho AI nghe lại</button>`;
