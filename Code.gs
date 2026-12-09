@@ -36,6 +36,7 @@ const SP = { TEN: 0, NHOM: 1, CO: 2, DV: 3, KG: 4, ALIAS: 5, BAN: 6 };
 
 const OK = 'OK';
 const GROUP_MARK = '■ ';   // dòng tiêu đề nhóm trong BangGiaChung
+const ADD_MARK = '➕';      // dòng hướng dẫn thêm mặt hàng ở cuối BangGiaChung
 const LIST_RENAME = { 'Giá sỉ': 'Giá sỉ 1', 'Giá lẻ': 'Giá lẻ 1' };
 const HUY = 'Hủy';
 
@@ -47,6 +48,8 @@ function onOpen() {
     .addItem('2. Nhập khóa API Gemini', 'nhapKhoaAPI')
     .addItem('3. Kiểm tra kết nối AI', 'kiemTraAI')
     .addSeparator()
+    .addItem('Thêm mặt hàng mới…', 'themMatHang')
+    .addItem('Xóa mặt hàng ở dòng đang chọn', 'xoaMatHang')
     .addItem('Cập nhật bảng giá theo danh sách mặt hàng', 'dongBoBangGia')
     .addItem('Sửa link ghi âm/ảnh và công thức công nợ', 'suaLoiSheet')
     .addToUi();
@@ -328,16 +331,30 @@ function importTypedProducts_(bgc) {
   col.forEach(function (name) {
     if (!name) return;
     if (name.indexOf(GROUP_MARK.trim()) === 0) { headerGroup = name.replace(GROUP_MARK.trim(), '').trim(); return; }
-    if (known.indexOf(name) >= 0) return;
-    // nhóm: theo tên (dài nhất khớp đầu tên), nếu không thì theo tiêu đề nhóm phía trên
-    let g = '';
-    groups.forEach(function (x) { if (name.toLowerCase().indexOf(x.toLowerCase() + ' ') === 0 && x.length > g.length) g = x; });
-    if (!g) g = headerGroup;
-    if (!g) return;
-    const size = name.slice(g.length).trim() || name;
-    addProductRow_(g, size, name);
+    if (name.indexOf(ADD_MARK) === 0) { headerGroup = ''; return; }
+    if (known.some(function (k) { return k.toLowerCase() === name.toLowerCase(); })) return;
+    addTypedName_(name, groups, headerGroup);
     known.push(name);
   });
+}
+
+/** Tên gõ tay → nhóm + cỡ. Khớp nhóm có sẵn theo đầu tên; không khớp thì theo tiêu đề nhóm phía trên;
+ *  vẫn không có thì tạo nhóm mới = tên bỏ chữ cuối (vd "Túi hột xoài 20x30" → nhóm "Túi hột xoài", cỡ "20x30"). */
+function addTypedName_(name, groups, headerGroup) {
+  name = name.replace(/\s+/g, ' ').trim();
+  let g = '';
+  groups.forEach(function (x) { if (name.toLowerCase().indexOf(x.toLowerCase() + ' ') === 0 && x.length > g.length) g = x; });
+  if (g) name = g + name.slice(g.length);                       // giữ đúng chữ hoa/thường của nhóm
+  let size;
+  if (g) size = name.slice(g.length).trim();
+  else if (headerGroup) { g = headerGroup; size = name; name = g + ' ' + size; }   // gõ "30x45" dưới tiêu đề ■ Túi kính
+  else {
+    const parts = name.split(' ');
+    if (parts.length < 2) { g = name; size = ''; }
+    else { size = parts.pop(); g = parts.join(' '); }
+  }
+  if (groups.indexOf(g) < 0) groups.push(g);
+  return addProductRow_(g, size, name);
 }
 
 /** Thêm 1 dòng vào SanPham, ngay dưới mặt hàng cuối cùng cùng nhóm. */
@@ -393,11 +410,17 @@ function rebuildBGC_(bgc) {
       out.push(r);
     });
   });
+  const addRow = [ADD_MARK + ' Thêm mặt hàng: gõ tên vào ô ngay dưới, vd "Túi kính 30x45" hoặc "Chun 5P"'];
+  for (let j = 1; j < head.length; j++) addRow.push('');
+  out.push(addRow);
   bgc.clear();
   bgc.getRange(1, 1, out.length, head.length).setValues(out);
+  bgc.getRange(out.length, 1, 1, head.length).setFontWeight('normal').setFontColor('#1a73e8').setBackground('#f1f3f4');
   bgc.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#e8f0fe');
   groupRows.forEach(function (r) { bgc.getRange(r, 1, 1, head.length).setFontWeight('bold').setBackground('#d9ead3'); });
   bgc.getRange(2, 2, Math.max(1, out.length - 1), head.length - 1).setNumberFormat('#,##0');
+  bgc.getRange(2, 1, out.length - 1, 1).setFontColor(null);
+  bgc.getRange(out.length, 1).setFontColor('#1a73e8');
   bgc.setFrozenRows(1); bgc.setFrozenColumns(1);
   bgc.setColumnWidth(1, 180);
 }
@@ -439,6 +462,58 @@ function removeProduct_(p) {
     }
   }
   throw new Error('Không tìm thấy mặt hàng ' + name);
+}
+
+/** Menu: Thêm mặt hàng mới… */
+function themMatHang() {
+  const ui = SpreadsheetApp.getUi();
+  const groups = [];
+  readProducts_().forEach(function (p) { if (groups.indexOf(p.group) < 0) groups.push(p.group); });
+  const r = ui.prompt('Thêm mặt hàng mới',
+    'Gõ tên đầy đủ: nhóm + cỡ, ví dụ "Túi kính 30x45" hoặc "Chun 5P".\nCác nhóm đang có: ' + groups.join(', '),
+    ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  const name = r.getResponseText().trim();
+  if (!name) return;
+  if (readProducts_().some(function (p) { return p.name.toLowerCase() === name.toLowerCase(); })) { ui.alert('Đã có mặt hàng ' + name + '.'); return; }
+  // mặt hàng đã ẩn trước đây → hiện lại
+  const sp = sheet_(SHEET.SP);
+  const all = rows_(SHEET.SP);
+  let done = false;
+  all.forEach(function (row, i) {
+    if (!done && String(row[SP.TEN]).trim().toLowerCase() === name.toLowerCase()) { sp.getRange(i + 2, SP.BAN + 1).setValue('Có'); done = true; }
+  });
+  const added = done ? name : addTypedName_(name, groups, '');
+  dongBoBangGia();
+  logPrice_([[new Date(), 'Sheet', 'Thêm mặt hàng', added, '', '', '']]);
+  ui.alert('Đã thêm "' + added + '". Điền giá vào trang BangGiaChung.');
+}
+
+/** Menu: Xóa mặt hàng ở dòng đang chọn (trang BangGiaChung hoặc SanPham). */
+function xoaMatHang() {
+  const ui = SpreadsheetApp.getUi();
+  const sh = SpreadsheetApp.getActiveSheet();
+  if ([SHEET.BGC, SHEET.SP].indexOf(sh.getName()) < 0) { ui.alert('Mở trang BangGiaChung, bấm vào dòng mặt hàng cần xóa rồi chọn lại mục này.'); return; }
+  const row = sh.getActiveRange().getRow();
+  const name = String(sh.getRange(row, 1).getValue()).trim();
+  if (row < 2 || !readProducts_().some(function (p) { return p.name === name; })) { ui.alert('Dòng đang chọn không phải một mặt hàng.'); return; }
+  const ok = ui.alert('Xóa "' + name + '"?', 'Mặt hàng sẽ không hiện trong bảng giá và khi ghi đơn nữa. Đơn cũ vẫn giữ nguyên.', ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) return;
+  removeProduct_({ name: name, user: 'Sheet' });
+}
+
+/** Gõ tên mặt hàng mới vào cột A của BangGiaChung → tự thêm và xếp vào đúng nhóm. */
+function onEdit(e) {
+  try {
+    if (!e || !e.range) return;
+    const sh = e.range.getSheet();
+    if (sh.getName() !== SHEET.BGC || e.range.getColumn() !== 1 || e.range.getRow() < 2) return;
+    const v = String(e.value || '').trim();
+    if (!v || v.indexOf(GROUP_MARK.trim()) === 0 || v.indexOf(ADD_MARK) === 0) return;
+    if (readProducts_().some(function (p) { return p.name.toLowerCase() === v.toLowerCase(); })) return;
+    dongBoBangGia();
+    CacheService.getScriptCache().remove('init');
+  } catch (err) { }
 }
 
 function nhapKhoaAPI() {
@@ -599,7 +674,7 @@ function readListPrices_() {
   for (let j = 1; j < head.length; j++) if (head[j]) { out.lists.push(head[j]); out.prices[head[j]] = {}; }
   for (let i = 1; i < v.length; i++) {
     const prod = String(v[i][0]).trim();
-    if (!prod || prod.indexOf(GROUP_MARK.trim()) === 0) continue;
+    if (!prod || prod.indexOf(GROUP_MARK.trim()) === 0 || prod.indexOf(ADD_MARK) === 0) continue;
     for (let j = 1; j < head.length; j++) {
       const price = num_(v[i][j]);
       if (head[j] && price > 0) out.prices[head[j]][prod] = price;
