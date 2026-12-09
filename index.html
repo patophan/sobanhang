@@ -366,7 +366,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10c';
+const BUILD = '2026-12-10d';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1194,6 +1194,10 @@ function renderDay(d) {
   h += `<div class="seg daytabs" style="margin:4px 0 12px">
     <button data-dtab="phieu" class="${tab === 'phieu' ? 'on' : ''}">📋 Các phiếu (${d.entries.length})</button>
     <button data-dtab="gui" class="${tab === 'gui' ? 'on' : ''}">🧾 Gửi hóa đơn ${bn.length ? `<span class="tbadge${ns === bn.length ? ' ok' : ''}">${ns}/${bn.length}</span>` : ''}</button></div>`;
+  if (tab === 'gui') h += `<div class="card" style="padding:12px 14px"><b>📄 Hóa đơn tổng hợp ngày</b>
+      <div class="mini">Tất cả các nhà trong 1 bảng (khổ A4), mỗi nhà ghi đậm kèm tổng tiền.</div>
+      <div class="row" style="align-items:center;margin-top:8px"><input type="date" class="in" id="sumDate" value="${d.date}" style="flex:1">
+      <button class="btn pri" id="sumBtn" style="flex:1.3">🧾 Xuất tổng hợp</button></div></div>`;
   if (tab === 'gui' && !bn.length) h += '<div class="empty">Ngày này chưa bán hàng cho nhà nào.</div>';
   if (tab === 'gui' && bn.length) {
     const what = {};
@@ -1218,6 +1222,7 @@ function renderDay(d) {
   const sb = $('#shareDay'); if (sb) sb.onclick = () => shareText(dayReport(d), 'Báo cáo ngày ' + fmtDate(d.date));
   const hb = $('#histBtn'); if (hb) hb.onclick = openHistory;
   $$('[data-dtab]').forEach(b => b.onclick = () => { S.dayTab = b.dataset.dtab; renderDay(d); });
+  const sbt = $('#sumBtn'); if (sbt) sbt.onclick = () => openDaySummary($('#sumDate').value || d.date);
   $$('[data-viewhd]').forEach(b => b.onclick = () => sendInvoice('hd', b.dataset.viewhd, d.date, () => renderDay(d)));
   $$('[data-sendhd]').forEach(b => b.onclick = () => quickSend(b.dataset.sendhd, d.date, () => renderDay(d)));
   // Tải sẵn dữ liệu từng nhà để bấm "Gửi" là mở Zalo ngay
@@ -2155,7 +2160,7 @@ function showInvoice(canvases, title, mark) {
     <div class="mini" style="margin-bottom:8px">Bấm “Gửi” để gửi qua Zalo/Messenger, hoặc giữ ngón tay lên ảnh để lưu.</div>
     ${urls.map(u => `<img src="${u}" style="width:100%;border:1px solid var(--line);border-radius:8px;margin-bottom:10px">`).join('')}
     <div id="ivSent"></div>
-    <button class="btn pri big" id="ivShare">📤 Gửi cho khách (Zalo…)</button>
+    <button class="btn pri big" id="ivShare">${mark ? '📤 Gửi cho khách (Zalo…)' : '📤 Gửi / Lưu ảnh'}</button>
     ${mark ? '<button class="btn big" id="ivMark" style="margin-top:8px">✓ Đánh dấu đã gửi (gửi cách khác)</button>' : ''}
     <button class="btn big ghost" id="ivBack" style="margin-top:8px">Đóng</button>`);
   $('#ivBack').onclick = closeSheet;
@@ -2178,6 +2183,105 @@ function showInvoice(canvases, title, mark) {
     files.forEach(f => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); });
     toast('Đã lưu ảnh về máy. Gửi xong thì bấm “Đánh dấu đã gửi”.');
   };
+}
+
+/* ---------- Hóa đơn TỔNG HỢP NGÀY (A4, chỉ bảng, gộp theo nhà) ---------- */
+function daySummaryGroups(d) {
+  const by = {};
+  d.entries.filter(e => e.kind === 'order' && e.status === 'OK').slice().sort((a, b) => (a.createdMs || 0) - (b.createdMs || 0)).forEach(e => {
+    const g = by[e.customer] = by[e.customer] || { name: e.customer, total: 0, lines: [], bagNo: {} };
+    g.total += e.total;
+    (e.lines || []).forEach(l => {
+      const p = prodOf(l.product);
+      if (p && isBag(p) && l.bags && l.bags.length) {
+        l.bags.forEach(kg => { const n = g.bagNo[l.product] = (g.bagNo[l.product] || 0) + 1;
+          g.lines.push({ prod: l.product, name: `${l.product} – bao ${n}`, qty: fmtNum(r2(kg)) + ' kg', price: fmtNum(l.price), amount: Math.round(kg * l.price) }); });
+        return;
+      }
+      // cùng mặt hàng, cùng giá (2 lần lấy trong ngày) → gộp 1 dòng
+      const key = l.product + '|' + l.price;
+      const old = g.lines.find(x => x.key === key);
+      const kg = l.kg || l.qty, cnt = l.qty;
+      if (old) { old.kgN += kg; old.cnt += cnt; old.amount += Math.round(kg * l.price); }
+      else g.lines.push({ key, prod: l.product, product: l.product, unit: l.unit || p?.unit || 'bịch', kgN: kg, cnt, hasKg: !!l.kg, price: fmtNum(l.price), amount: Math.round(kg * l.price) });
+    });
+  });
+  return Object.values(by).sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(g => {
+    const ord = {}; g.lines.forEach((x, i) => { if (!(x.prod in ord)) ord[x.prod] = i; });
+    g.lines = g.lines.map((x, i) => [x, i]).sort((a, b) => ord[a[0].prod] - ord[b[0].prod] || a[1] - b[1]).map(a => a[0]);
+    g.lines = g.lines.map(x => x.key ? { name: x.product + (x.cnt && x.kgN !== x.cnt ? ` (${fmtNum(x.cnt)} ${x.unit})` : ''), qty: fmtNum(r2(x.kgN)) + (x.hasKg ? ' kg' : ''), price: x.price, amount: x.amount } : x);
+    return g;
+  });
+}
+
+function makeDaySummary(d) {
+  const groups = daySummaryGroups(d);
+  const PER = 32;                       // số dòng mỗi trang A4
+  const pages = [[]];
+  groups.forEach((g, gi) => {
+    const rows = [{ head: true, no: gi + 1, name: g.name, amount: g.total }].concat(g.lines);
+    let cur = pages[pages.length - 1];
+    if (cur.length && cur.length + rows.length > PER && rows.length <= PER) { cur = []; pages.push(cur); }
+    rows.forEach(r => { if (cur.length >= PER) { cur = []; pages.push(cur); } cur.push(r); });
+  });
+  const total = groups.reduce((a, g) => a + g.total, 0);
+  return { groups, total, canvases: pages.map((rows, i) => drawDaySummaryPage(d.date, rows, PER, i + 1, pages.length, total, groups.length)) };
+}
+
+function drawDaySummaryPage(date, rows, PER, page, pages, total, nCust) {
+  const W = 1240, H = 1754, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), sans = 'Arial, Helvetica, sans-serif', serif = '"Times New Roman", Times, serif';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  const txt = (s, x, y, font, color, align = 'left', maxW) => {
+    g.font = font; g.fillStyle = color; g.textAlign = align;
+    if (maxW) { let size = +font.match(/(\d+)px/)[1]; while (g.measureText(s).width > maxW && size > 14) { size--; g.font = font.replace(/\d+px/, size + 'px'); } }
+    g.fillText(s, x, y);
+  };
+  txt(`HÓA ĐƠN TỔNG HỢP NGÀY ${dmy(date)}`, W / 2, 78, `bold 46px ${serif}`, INV_RED, 'center');
+  txt(`${nCust} nhà${pages > 1 ? ` · Trang ${page}/${pages}` : ''}`, W / 2, 118, `italic 26px ${sans}`, INV_RED, 'center');
+  const cols = [['STT', 70], ['TÊN SẢN PHẨM', 470], ['SỐ LƯỢNG', 180], ['ĐƠN GIÁ', 170], ['THÀNH TIỀN', 230]];
+  const tw = cols.reduce((s, c) => s + c[1], 0), tx = (W - tw) / 2, top = 145, hh = 60, rh = 44, foot = 66;
+  const bottom = top + hh + PER * rh;
+  g.fillStyle = '#fbe4e5'; g.fillRect(tx, top, tw, hh); g.fillRect(tx, bottom, tw, foot);
+  // dòng tên nhà: nền nhạt
+  rows.forEach((r, i) => { if (r.head) { g.fillStyle = '#fff6e5'; g.fillRect(tx, top + hh + i * rh, tw, rh); } });
+  g.strokeStyle = INV_RED; g.lineWidth = 2.5; g.strokeRect(tx, top, tw, hh + PER * rh + foot);
+  for (let r = 0; r <= PER; r++) { g.beginPath(); g.moveTo(tx, top + hh + r * rh); g.lineTo(tx + tw, top + hh + r * rh); g.stroke(); }
+  let x = tx; const cx = [];
+  cols.forEach((c, i) => {
+    cx.push(x); txt(c[0], x + c[1] / 2, top + 40, `bold 27px ${sans}`, INV_RED, 'center', c[1] - 8); x += c[1];
+    if (i < cols.length - 1) { g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); }
+  });
+  const lastX = cx[4]; g.beginPath(); g.moveTo(lastX, bottom); g.lineTo(lastX, bottom + foot); g.stroke();
+  for (let i = 0; i < PER; i++) {
+    const y = top + hh + i * rh + rh / 2 + 10, r = rows[i];
+    if (!r) continue;
+    if (r.head) {
+      txt(String(r.no), cx[0] + 35, y, `bold 28px ${sans}`, INV_INK, 'center');
+      txt(r.name, cx[1] + 12, y, `bold 30px ${sans}`, '#000', 'left', cols[1][1] + cols[2][1] + cols[3][1] - 24);
+      txt(money0(r.amount), cx[4] + cols[4][1] - 12, y, `bold 30px ${sans}`, '#000', 'right', cols[4][1] - 16);
+    } else {
+      txt(r.name, cx[1] + 28, y, `27px ${sans}`, INV_INK, 'left', cols[1][1] - 36);
+      txt(r.qty || '', cx[2] + cols[2][1] - 12, y, `27px ${sans}`, INV_INK, 'right', cols[2][1] - 16);
+      txt(r.price || '', cx[3] + cols[3][1] - 12, y, `27px ${sans}`, INV_INK, 'right', cols[3][1] - 16);
+      txt(money0(r.amount), cx[4] + cols[4][1] - 12, y, `27px ${sans}`, INV_INK, 'right', cols[4][1] - 16);
+    }
+  }
+  const fy = bottom + foot / 2 + 11;
+  if (page === pages) {
+    txt('TỔNG CỘNG', tx + (lastX - tx) / 2, fy, `bold 32px ${sans}`, INV_RED, 'center');
+    txt(money0(total), tx + tw - 12, fy, `bold 32px ${sans}`, INV_INK, 'right', cols[4][1] - 16);
+  } else txt('Còn tiếp trang sau →', tx + (lastX - tx) / 2, fy, `italic bold 28px ${sans}`, INV_RED, 'center');
+  return cv;
+}
+
+async function openDaySummary(date) {
+  openSheet(`<h2 style="font-size:18px">🧾 Tổng hợp ngày ${fmtDate(date)}</h2><div class="loading"><span class="spin"></span></div>`);
+  let d;
+  try { d = await api('day', { date }); } catch (e) { openSheet(`<div class="errbox">${esc(e.message)}</div><button class="btn big" id="ivX">Đóng</button>`); $('#ivX').onclick = closeSheet; return; }
+  const r = makeDaySummary(d);
+  if (!r.groups.length) { openSheet(`<h2 style="font-size:18px">🧾 Tổng hợp ngày ${fmtDate(date)}</h2><div class="empty">Ngày này chưa bán hàng cho nhà nào.</div><button class="btn big" id="ivX">Đóng</button>`); $('#ivX').onclick = closeSheet; return; }
+  showInvoice(r.canvases, 'Tong hop ngay ' + fmtDate(date));
 }
 
 /* ---------------------- Khởi động ---------------------- */
