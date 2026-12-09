@@ -364,7 +364,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-09e';
+const BUILD = '2026-12-10a';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -846,7 +846,7 @@ function renderForm() {
   let h = '';
   if (dr.error) h += `<div class="errbox">${esc(dr.error)}</div>`;
   if (dr.editId) h += `<div class="note w" style="margin:0 0 10px;font-size:14px">✏️ Đang sửa phiếu <b>${esc(dr.editId)}</b>. Bấm “Lưu sửa” để ghi lại; dữ liệu cũ được giữ trong Lịch sử sửa phiếu để hoàn tác.</div>`;
-  else h += `<div class="seg" style="margin-bottom:12px"><button data-type="order" class="${isOrder ? 'on' : ''}">📦 Lấy hàng</button><button data-type="payment" class="${!isOrder ? 'on' : ''}">💵 Thu nợ</button></div>`;
+  else h += `<div class="seg" style="margin-bottom:12px"><button data-type="order" class="${isOrder ? 'on' : ''}">📦 Bán hàng</button><button data-type="payment" class="${!isOrder ? 'on' : ''}">💵 Thu nợ</button></div>`;
 
   if (dr.transcript || dr.unsure || dr.audioUrl) {
     h += `<div class="card">`;
@@ -869,7 +869,7 @@ function renderForm() {
   </div>`;
 
   if (isOrder) {
-    h += `<div class="card"><h3>Hàng lấy</h3>${dr.lines.map(renderLine).join('')}
+    h += `<div class="card"><h3>Hàng bán</h3>${dr.lines.map(renderLine).join('')}
       <button class="btn" id="addLine" style="width:100%">＋ Thêm mặt hàng</button></div>`;
     const t = totals(dr);
     h += `<div class="card" id="totBox">${renderTotals(dr, t, bal)}</div>`;
@@ -1182,7 +1182,7 @@ function renderDay(d) {
     <div class="stat green"><span>Tiền thu về</span><b>${fmtMoney(t.paidNow + t.collected)}</b></div>
     <div class="stat red"><span>Nợ mới phát sinh</span><b>${fmtMoney(t.newDebt)}</b></div>
   </div>`;
-  if (t.collected) h += `<div class="note i" style="margin:-4px 0 12px">Trong đó thu nợ cũ: ${fmtMoney(t.collected)} · Trả ngay khi lấy hàng: ${fmtMoney(t.paidNow)}</div>`;
+  if (t.collected) h += `<div class="note i" style="margin:-4px 0 12px">Trong đó thu nợ cũ: ${fmtMoney(t.collected)} · Trả ngay khi bán hàng: ${fmtMoney(t.paidNow)}</div>`;
   sentMap.hd[d.date] = Object.assign(sentMap.hd[d.date] || {}, d.sent || {});
   const buyers = {};
   d.entries.filter(e => e.kind === 'order' && e.status === 'OK').forEach(e => { buyers[e.customer] = (buyers[e.customer] || 0) + e.total; });
@@ -1194,7 +1194,7 @@ function renderDay(d) {
       const m = what[e.customer] = what[e.customer] || {}; m[l.product] = (m[l.product] || 0) + (l.kg || l.qty); }));
     h += `<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
       <b>🧾 Gửi hóa đơn cho khách</b><small class="mini"><b style="color:${ns === bn.length ? 'var(--green)' : 'var(--red)'}">Đã gửi ${ns}/${bn.length} nhà</b></small></div>
-      <small class="mini">${bn.length} nhà lấy hàng · tổng ${fmtMoney(bn.reduce((a, n) => a + buyers[n], 0))}</small>
+      <small class="mini">Bán hàng cho ${bn.length} nhà · tổng ${fmtMoney(bn.reduce((a, n) => a + buyers[n], 0))}</small>
       ${bn.map(n => { const s = sentMap.hd[d.date][n]; const w = Object.entries(what[n] || {}).map(([p, k]) => p + ' ' + fmtNum(r2(k)) + 'kg').join(', ');
         return `<div class="sendrow"><div style="min-width:0"><b>${s ? '✅ ' : ''}${esc(n)}</b><small>${fmtMoney(buyers[n])}${w ? ' · ' + esc(w) : ''}</small>
           ${s ? `<small style="color:var(--green)">Đã gửi ${esc(s.time)}${s.user ? ' · ' + esc(s.user) : ''}</small>` : '<small style="color:var(--red)">Chưa gửi</small>'}</div>
@@ -1244,7 +1244,7 @@ function entryCard(e) {
   const isO = e.kind === 'order';
   const nPh = (e.files?.photos || []).length;
   return `<div class="entry${cx ? ' cx' : ''}" data-id="${esc(e.id)}">
-    <div class="top"><div class="who">${cx ? '<span class="badge c">Đã hủy</span>' : isO ? '<span class="badge o">Lấy hàng</span>' : '<span class="badge p">Thu nợ</span>'}${esc(e.customer)}</div>
+    <div class="top"><div class="who">${cx ? '<span class="badge c">Đã hủy</span>' : isO ? '<span class="badge o">Bán hàng</span>' : '<span class="badge p">Thu nợ</span>'}${esc(e.customer)}</div>
       <div class="amt">${fmtMoney(isO ? e.total : e.amount)}</div></div>
     <div class="meta">${esc(e.created || '')}${e.user ? ' · ' + esc(e.user) + ' ghi' : ''}${isO ? ' · trả ' + fmtMoney(e.paid) + (e.debt ? ' · nợ thêm <b style="color:var(--red)">' + fmtMoney(e.debt) + '</b>' : '') : ''}${e.balanceAfter !== undefined ? ' · còn nợ ' + fmtMoney(e.balanceAfter) : ''}</div>
     ${isO && e.detail ? `<div class="det">${esc(e.detail)}</div>` : ''}
@@ -1313,7 +1313,7 @@ function dayReport(d) {
   const t = d.totals;
   const lines = [`📅 BÁO CÁO NGÀY ${fmtDate(d.date)}`, S.data?.shop || '', '',
     `Số đơn: ${t.orders} · Tổng hàng: ${fmtKg(t.kg)}`, `Doanh số: ${fmtMoney(t.sales)}`,
-    `Thu ngay khi lấy hàng: ${fmtMoney(t.paidNow)}`, `Thu nợ cũ: ${fmtMoney(t.collected)}`,
+    `Thu ngay khi bán hàng: ${fmtMoney(t.paidNow)}`, `Thu nợ cũ: ${fmtMoney(t.collected)}`,
     `Tổng tiền thu về: ${fmtMoney(t.paidNow + t.collected)}`, `Nợ mới phát sinh: ${fmtMoney(t.newDebt)}`];
   const ok = d.entries.filter(e => e.status === 'OK').slice().reverse();
   if (ok.length) {
@@ -1349,7 +1349,7 @@ function renderDebts(q = '') {
   const nq = norm(q);
   const list = d.list.filter(c => !nq || norm(c.name).includes(nq));
   h += list.length ? list.map(c => `<div class="debtrow" data-c="${esc(c.name)}"><div><b>${esc(c.name)}</b>
-      <small>${c.last ? 'Lấy hàng gần nhất ' + fmtDate(c.last) : 'Chưa lấy hàng qua app'}</small></div>
+      <small>${c.last ? 'Bán hàng gần nhất ' + fmtDate(c.last) : 'Chưa bán hàng qua app'}</small></div>
       <div style="text-align:right"><div class="v${c.balance > 0 ? '' : ' zero'}">${c.balance > 0 ? fmtMoney(c.balance) : c.balance < 0 ? 'Trả dư ' + fmtMoney(-c.balance) : 'Hết nợ'}</div>
       ${sm[c.name] ? `<small style="color:var(--green)">✅ Đã gửi ${esc(sm[c.name].time)}</small>` : ''}
       <button class="btn sm${sm[c.name] ? '' : ' pri'}" data-sendno="${esc(c.name)}" style="margin-top:4px">${sm[c.name] ? '↻ Gửi lại' : '📤 Gửi sổ'}</button></div></div>`).join('')
@@ -1813,7 +1813,7 @@ function renderReport(r, d) {
 
   // 3) Khách mua nhiều
   if (d.customers.length) {
-    h += `<div class="card"><h4>👥 Khách lấy hàng nhiều nhất</h4><table class="mt"><tr><th>Khách</th><th class="n">Số đơn</th><th class="n">Kg</th><th class="n">Doanh số</th></tr>` +
+    h += `<div class="card"><h4>👥 Khách mua nhiều nhất</h4><table class="mt"><tr><th>Khách</th><th class="n">Số đơn</th><th class="n">Kg</th><th class="n">Doanh số</th></tr>` +
       d.customers.map(c => `<tr><td><b>${esc(c.name)}</b></td><td class="n">${c.orders}</td><td class="n">${fmtNum(c.kg)}</td><td class="n">${fmtShort(c.sales)}</td></tr>`).join('') + `</table></div>`;
   }
   h += `<button class="btn" id="bcShare" style="width:100%">📤 Gửi báo cáo này</button>`;
@@ -1846,7 +1846,7 @@ function statement(c) {
   if (items.length > shown.length) L.push(`(… ${items.length - shown.length} phiếu cũ hơn)`);
   shown.forEach(e => {
     if (e.kind === 'order') {
-      L.push(`${fmtDate(e.date)} – Lấy hàng ${fmtMoney(e.total)}${e.paid ? ', trả ' + fmtMoney(e.paid) : ''}`);
+      L.push(`${fmtDate(e.date)} – Bán hàng ${fmtMoney(e.total)}${e.paid ? ', trả ' + fmtMoney(e.paid) : ''}`);
       e.detail.split('\n').forEach(d => L.push('   • ' + d));
     } else L.push(`${fmtDate(e.date)} – Trả nợ ${fmtMoney(e.amount)}`);
   });
@@ -2080,12 +2080,12 @@ async function openInvoiceMenu(name, date) {
   const d0 = date || (lastOrder ? lastOrder.date : today);
   openSheet(`<h2 style="font-size:18px">🧾 Xuất phiếu – ${esc(name)}</h2>
     <div class="card" style="margin:8px 0">
-      <b>Hóa đơn thanh toán</b><div class="mini">Nợ cũ các ngày trước + hàng lấy trong ngày = tổng nợ.</div>
-      <label class="f">Ngày lấy hàng</label><input type="date" id="ivD" class="in" value="${d0}">
+      <b>Hóa đơn thanh toán</b><div class="mini">Nợ cũ các ngày trước + hàng bán trong ngày = tổng nợ.</div>
+      <label class="f">Ngày bán hàng</label><input type="date" id="ivD" class="in" value="${d0}">
       <button class="btn pri big" id="ivHd" style="margin-top:10px">🧾 Xuất hóa đơn ngày này</button>
     </div>
     <div class="card" style="margin:8px 0">
-      <b>Bảng tổng nợ</b><div class="mini">Chốt sổ: liệt kê từng ngày lấy gì, trả bao nhiêu, tổng nợ cuối.</div>
+      <b>Bảng tổng nợ</b><div class="mini">Chốt sổ: liệt kê từng ngày bán gì, trả bao nhiêu, tổng nợ cuối.</div>
       <div class="row"><div style="flex:1"><label class="f">Từ ngày</label><input type="date" id="ivF" class="in" value="${firstOfMonth(today)}"></div>
       <div style="flex:1"><label class="f">Đến ngày</label><input type="date" id="ivT" class="in" value="${today}"></div></div>
       <button class="btn pri big" id="ivNo" style="margin-top:10px">📒 Xuất bảng tổng nợ</button>
