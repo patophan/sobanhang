@@ -150,6 +150,22 @@
   .entry .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
   .entry .det { font-size: 14px; white-space: pre-line; margin-top: 6px; color: #333; }
   .entry .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .entry .sum1 { display: none; }
+  /* Theo ngày: thẻ gọn, chạm để mở chi tiết */
+  .elist .entry { padding: 7px 11px; margin-bottom: 6px; border-radius: 10px; cursor: pointer; }
+  .elist .entry .who { font-size: 15px; }
+  .elist .entry .amt { font-size: 15px; }
+  .elist .entry .meta { font-size: 12px; margin-top: 0; }
+  .elist .entry .badge.o { display: none; }
+  .elist .entry .sum1 { display: block; font-size: 13px; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .elist .entry:not(.open) .det, .elist .entry:not(.open) .btns, .elist .entry:not(.open) .full,
+  .elist .entry:not(.open) .enote, .elist .entry:not(.open) .extra { display: none; }
+  .elist .entry.open { box-shadow: 0 0 0 2px var(--blue) inset; }
+  .elist .entry.open .sum1 { display: none; }
+  .elist .entry:not(.open) { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: baseline; }
+  .elist .entry:not(.open) .top { grid-column: 1 / -1; }
+  .elist .entry:not(.open) .sum1 { grid-column: 1; grid-row: 2; }
+  .elist .entry:not(.open) .meta { grid-column: 2; grid-row: 2; text-align: right; white-space: nowrap; }
   .badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; margin-right: 6px; vertical-align: 2px; }
   .badge.o { background: var(--green-l); color: var(--green-d); }
   .badge.p { background: #eef2ff; color: var(--blue); }
@@ -367,7 +383,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10h';
+const BUILD = '2026-12-10i';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1230,7 +1246,7 @@ function renderDay(d) {
   if (tab === 'phieu') {
     h += `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px"><b>Các phiếu trong ngày</b>
       ${d.entries.length ? '<button class="btn sm" id="shareDay">📤 Gửi báo cáo</button>' : ''}</div>`;
-    h += d.entries.length ? d.entries.map(entryCard).join('') : '<div class="empty">Chưa có phiếu nào trong ngày này.</div>';
+    h += d.entries.length ? '<div class="elist">' + d.entries.map(entryCard).join('') + '</div><div class="mini" style="text-align:center;margin-top:4px">Chạm vào phiếu để xem chi tiết, ảnh, sửa / hủy</div>' : '<div class="empty">Chưa có phiếu nào trong ngày này.</div>';
   }
   $('#dayBody').innerHTML = h;
   bindEntries($('#dayBody'), () => loadDay(d.date), d.entries);
@@ -1285,9 +1301,10 @@ function entryCard(e) {
   return `<div class="entry${cx ? ' cx' : ''}" data-id="${esc(e.id)}">
     <div class="top"><div class="who">${cx ? '<span class="badge c">Đã hủy</span>' : isO ? '<span class="badge o">Bán hàng</span>' : '<span class="badge p">Thu nợ</span>'}${esc(e.customer)}</div>
       <div class="amt">${fmtMoney(isO ? e.total : e.amount)}</div></div>
-    <div class="meta">${esc(e.created || '')}${e.user ? ' · ' + esc(e.user) + ' ghi' : ''}${isO ? ' · trả ' + fmtMoney(e.paid) + (e.debt ? ' · nợ thêm <b style="color:var(--red)">' + fmtMoney(e.debt) + '</b>' : '') : ''}${e.balanceAfter !== undefined ? ' · còn nợ ' + fmtMoney(e.balanceAfter) : ''}</div>
+    <div class="meta">${esc(e.created || '')}${e.user ? ' · ' + esc(e.user) + ' ghi' : ''}<span class="full">${isO ? ' · trả ' + fmtMoney(e.paid) + (e.debt ? ' · nợ thêm <b style="color:var(--red)">' + fmtMoney(e.debt) + '</b>' : '') : ''}${e.balanceAfter !== undefined ? ' · còn nợ ' + fmtMoney(e.balanceAfter) : ''}</span></div>
+    ${isO && (e.lines || []).length ? `<div class="sum1">${esc(e.lines.map(l => l.product + ' ' + fmtNum(r2(l.kg || l.qty)) + (l.kg ? 'kg' : ' ' + (l.unit || ''))).join(', '))}</div>` : ''}
     ${isO && e.detail ? `<div class="det">${esc(e.detail)}</div>` : ''}
-    ${e.note ? `<div class="meta">📝 ${esc(e.note)}</div>` : ''}
+    ${e.note ? `<div class="meta enote">📝 ${esc(e.note)}</div>` : ''}
     <div class="btns">
       ${e.files?.audio ? `<button class="btn sm" data-audio="${esc(e.files.audio)}">▶ Nghe ghi âm</button>` : ''}
       ${nPh ? `<button class="btn sm" data-photos="${esc(e.files.photos.join(','))}">🖼 Ảnh (${nPh})</button>` : ''}
@@ -1300,6 +1317,10 @@ function entryCard(e) {
 }
 
 function bindEntries(root, reload, list) {
+  $$('.elist .entry', root).forEach(c => c.onclick = ev => {
+    if (ev.target.closest('button, audio, a, input')) return;
+    c.classList.toggle('open');
+  });
   $$('[data-inv]', root).forEach(b => b.onclick = () => sendInvoice('hd', b.dataset.inv, b.dataset.d, () => { if (S.view === 'ngay') loadDay(S.day); }));
   $$('[data-audio]', root).forEach(b => b.onclick = async () => {
     const box = $('.extra', b.closest('.entry'));
