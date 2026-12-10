@@ -58,6 +58,7 @@ function onOpen() {
     .addItem('Cập nhật bảng giá theo danh sách mặt hàng', 'dongBoBangGia')
     .addItem('Sửa link ghi âm/ảnh và công thức công nợ', 'suaLoiSheet')
     .addItem('Xuất hóa đơn tổng hợp hôm nay lên Drive', 'xuatTongHopNgay')
+    .addItem('Cập nhật file đơn hàng theo tháng', 'capNhatFileDonHangThang')
     .addToUi();
 }
 
@@ -735,6 +736,9 @@ function handle_(req) {
                          return Object.assign({ ok: true }, cached_('day:' + dd, function () { return day_(dd); }), { sent: cached_('sent', sent_).hd[dd] || {} }); }
     case 'debts':      return Object.assign({ ok: true }, cached_('debts', debts_), { sent: cached_('sent', sent_).no });
     case 'markSent':   return withLock_(function () { return markSent_(p); });
+    case 'uploadDaily': { const url = xuatTongHopNgay(validDate_(p.date) || todayStr_());
+                          let months = []; try { months = syncMonths_(false); } catch (e) { }
+                          return { ok: true, url: url || '', months: months }; }
     case 'report':     return Object.assign({ ok: true }, cached_('rep:' + p.from + ':' + p.to, function () { return report_(p); }));
     case 'customer':   return Object.assign({ ok: true }, cached_('cust:' + String(p.name || '').slice(0, 80), function () { return customer_(p.name); }));
     case 'setPrices':  return withLock_(function () { setOverrides_(p.customer, p.prices || {}, p.user); return { ok: true }; });
@@ -2171,6 +2175,7 @@ function xuatTongHopNgay(date) {
  * (Google không cho đặt đúng phút, nên kiểm tra giờ ở đây.)
  */
 function tuDongXuatTongHop() {
+  try { syncMonths_(false); } catch (e) { console.log('syncMonths lỗi: ' + e); }
   const now = new Date();
   const hm = Number(Utilities.formatDate(now, TZ, 'H')) * 60 + Number(Utilities.formatDate(now, TZ, 'm'));
   if (hm < 23 * 60 + 30) return;
@@ -2178,4 +2183,222 @@ function tuDongXuatTongHop() {
   if (props.getProperty('dailyDone') === today) return;
   xuatTongHopNgay(today);
   props.setProperty('dailyDone', today);
+}
+
+/* ======================= FILE ĐƠN HÀNG THEO THÁNG =======================
+ * Mỗi tháng 1 file "Đơn hàng MM-YYYY" (thư mục "Đơn hàng theo tháng"):
+ *   - tab "Tổng hợp tháng": tổng theo từng nhà + ô chọn nhà để xem chi tiết cả tháng
+ *   - tab "Tất cả đơn": mọi dòng trong tháng, có bộ lọc
+ *   - mỗi ngày 1 tab "dd-MM"
+ * Sổ chính vẫn là gốc để tính nợ; file tháng được chép ra (tự cập nhật 15 phút/lần).
+ */
+const MONTH_FOLDER_NAME = 'Đơn hàng theo tháng';
+const MF_SUM = 'Tổng hợp tháng', MF_ALL = 'Tất cả đơn';
+
+function mainParentFolder_() {
+  const it = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents();
+  return it.hasNext() ? it.next() : DriveApp.getRootFolder();
+}
+
+function monthFile_(ym) {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('mf:' + ym);
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) return { ss: SpreadsheetApp.openById(id), isNew: false }; } catch (e) { } }
+  const folder = childFolder_(mainParentFolder_(), MONTH_FOLDER_NAME);
+  const name = 'Đơn hàng ' + ym.slice(5) + '-' + ym.slice(0, 4);
+  const it = folder.getFilesByName(name);
+  let ss, isNew = false;
+  if (it.hasNext()) ss = SpreadsheetApp.openById(it.next().getId());
+  else {
+    ss = SpreadsheetApp.create(name);
+    DriveApp.getFileById(ss.getId()).moveTo(folder);
+    const main = SpreadsheetApp.getActiveSpreadsheet();
+    try { ss.setSpreadsheetLocale(main.getSpreadsheetLocale()); } catch (e) { }
+    ss.setSpreadsheetTimeZone(TZ);
+    isNew = true;
+  }
+  props.setProperty('mf:' + ym, ss.getId());
+  props.deleteProperty('mh:' + ym);       // file mới/tìm lại → ghi lại toàn bộ
+  return { ss: ss, isNew: isNew };
+}
+
+/** Dữ liệu của mọi tháng: {ym: {days: {date: {orders, pays}}}} (bỏ phiếu đã hủy) */
+function monthsData_() {
+  const out = {};
+  const put = function (x, k) {
+    const ym = x.date.slice(0, 7); if (!ym) return;
+    const m = out[ym] = out[ym] || { days: {} };
+    const d = m.days[x.date] = m.days[x.date] || { orders: [], pays: [] };
+    d[k].push(x);
+  };
+  orders_().forEach(function (o) { if (o.status === OK && o.date) put(o, 'orders'); });
+  payments_().forEach(function (p) { if (p.status === OK && p.date) put(p, 'pays'); });
+  Object.keys(out).forEach(function (ym) {
+    Object.keys(out[ym].days).forEach(function (d) {
+      const x = out[ym].days[d];
+      x.orders.sort(function (a, b) { return (a.createdMs || 0) - (b.createdMs || 0); });
+      x.pays.sort(function (a, b) { return (a.createdMs || 0) - (b.createdMs || 0); });
+    });
+  });
+  return out;
+}
+
+function lineRows_(o, withDate) {
+  const rows = [];
+  (o.lines.length ? o.lines : [{ product: o.detail || '', qty: '', unit: '', kg: o.kg, price: '', bags: [] }]).forEach(function (l) {
+    const amount = l.price !== '' ? Math.round((l.kg || l.qty) * l.price) : o.total;
+    const r = [o.created, o.id, o.customer, l.product, l.bags.length || l.qty, l.bags.length ? 'bao' : l.unit, l.kg || '',
+      l.bags.length ? l.bags.join(' + ') : '', l.price, amount, '', o.user, o.note];
+    rows.push(withDate ? [dmy_(o.date)].concat(r) : r);
+  });
+  if (rows.length && o.paid) rows[0][withDate ? 11 : 10] = o.paid;
+  return rows;
+}
+function dmy_(d) { return d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4); }
+function hash_(v) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(v), Utilities.Charset.UTF_8));
+}
+
+const DAY_HEAD = ['Giờ', 'Mã phiếu', 'Khách', 'Mặt hàng', 'Số lượng', 'ĐV', 'Kg', 'Kg từng bao', 'Đơn giá', 'Thành tiền', 'Trả ngay', 'Người ghi', 'Ghi chú'];
+
+function writeDaySheet_(ss, date, d) {
+  const name = date.slice(8, 10) + '-' + date.slice(5, 7);
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    const days = ss.getSheets().map(function (s) { return s.getName(); }).filter(function (n) { return /^\d\d-\d\d$/.test(n) && n < name; });
+    sh = ss.insertSheet(name, 2 + days.length);
+  }
+  sh.clear();
+  const rows = [];
+  d.orders.forEach(function (o) { lineRows_(o, false).forEach(function (r) { rows.push(r); }); });
+  const sales = d.orders.reduce(function (a, o) { return a + o.total; }, 0);
+  const paidNow = d.orders.reduce(function (a, o) { return a + o.paid; }, 0);
+  const coll = d.pays.reduce(function (a, p) { return a + p.amount; }, 0);
+  const nC = Object.keys(d.orders.reduce(function (m, o) { m[o.customer] = 1; return m; }, {})).length;
+  sh.getRange(1, 1).setValue('NGÀY ' + dmy_(date) + '  ·  ' + d.orders.length + ' phiếu bán (' + nC + ' nhà)  ·  Tiền hàng: ' + fmtVnd_(sales) +
+    '  ·  Trả ngay: ' + fmtVnd_(paidNow) + '  ·  Thu nợ: ' + fmtVnd_(coll)).setFontWeight('bold').setFontSize(12).setFontColor('#cf1d24');
+  let r = 3;
+  sh.getRange(r, 1, 1, DAY_HEAD.length).setValues([DAY_HEAD]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
+  if (rows.length) {
+    sh.getRange(r + 1, 1, rows.length, DAY_HEAD.length).setValues(rows);
+    sh.getRange(r + 1, 9, rows.length, 3).setNumberFormat('#,##0');
+    // tô nhạt xen kẽ theo phiếu cho dễ nhìn
+    let row = r + 1, alt = false;
+    d.orders.forEach(function (o) { const n = Math.max(1, o.lines.length); if (alt) sh.getRange(row, 1, n, DAY_HEAD.length).setBackground('#fff6e5'); alt = !alt; row += n; });
+    r += rows.length + 1;
+    sh.getRange(r, 9, 1, 3).setValues([['TỔNG', sales, paidNow || '']]).setFontWeight('bold');
+    sh.getRange(r, 10, 1, 2).setNumberFormat('#,##0');
+  } else { r += 1; sh.getRange(r, 1).setValue('(Không bán hàng)'); }
+  if (d.pays.length) {
+    r += 2;
+    sh.getRange(r, 1).setValue('THU NỢ').setFontWeight('bold').setFontColor('#0b6b2f');
+    sh.getRange(r + 1, 1, 1, 6).setValues([['Giờ', 'Mã phiếu', 'Khách', 'Số tiền', 'Người ghi', 'Ghi chú']]).setFontWeight('bold').setBackground('#e6f4ea');
+    const pr = d.pays.map(function (p) { return [p.created, p.id, p.customer, p.amount, p.user, p.note]; });
+    sh.getRange(r + 2, 1, pr.length, 6).setValues(pr);
+    sh.getRange(r + 2, 4, pr.length, 1).setNumberFormat('#,##0');
+  }
+  sh.setFrozenRows(3);
+  [55, 150, 150, 130, 70, 45, 60, 120, 80, 100, 90, 80, 160].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+}
+function fmtVnd_(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ'; }
+
+function writeMonthSummary_(ss, ym, m) {
+  const main = SpreadsheetApp.getActiveSpreadsheet();
+  const dates = Object.keys(m.days).sort();
+  // Tất cả đơn
+  let all = ss.getSheetByName(MF_ALL) || ss.insertSheet(MF_ALL, 1);
+  const head = ['Ngày'].concat(DAY_HEAD);
+  const rows = [];
+  dates.forEach(function (d) { m.days[d].orders.forEach(function (o) { lineRows_(o, true).forEach(function (r) { rows.push(r); }); }); });
+  dates.forEach(function (d) { m.days[d].pays.forEach(function (p) { rows.push([dmy_(d), p.created, p.id, p.customer, 'Thu nợ', '', '', '', '', '', -p.amount, '', p.user, p.note]); }); });
+  if (all.getFilter()) all.getFilter().remove();
+  all.clear();
+  all.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
+  if (rows.length) {
+    all.getRange(2, 1, rows.length, head.length).setValues(rows);
+    all.getRange(2, 10, rows.length, 3).setNumberFormat('#,##0');
+  }
+  all.getRange(1, 1, Math.max(2, rows.length + 1), head.length).createFilter();
+  all.setFrozenRows(1);
+  [80, 55, 150, 150, 130, 70, 45, 60, 120, 80, 100, 90, 80, 160].forEach(function (w, i) { all.setColumnWidth(i + 1, w); });
+
+  // Tổng hợp tháng
+  let sum = ss.getSheetByName(MF_SUM);
+  let keep = '';
+  if (sum) keep = String(sum.getRange('C3').getValue() || ''); else sum = ss.insertSheet(MF_SUM, 0);
+  sum.clear();
+  const by = {};
+  dates.forEach(function (d) {
+    m.days[d].orders.forEach(function (o) {
+      const c = by[o.customer] = by[o.customer] || { n: 0, kg: 0, sales: 0, paid: 0, coll: 0, days: {} };
+      c.n++; c.kg += o.kg; c.sales += o.total; c.paid += o.paid; c.days[d] = 1;
+    });
+    m.days[d].pays.forEach(function (p) { const c = by[p.customer] = by[p.customer] || { n: 0, kg: 0, sales: 0, paid: 0, coll: 0, days: {} }; c.coll += p.amount; });
+  });
+  const names = Object.keys(by).sort(function (a, b) { return a.localeCompare(b, 'vi'); });
+  sum.getRange(1, 1).setValue('TỔNG HỢP THÁNG ' + ym.slice(5) + '/' + ym.slice(0, 4)).setFontWeight('bold').setFontSize(15).setFontColor('#cf1d24');
+  sum.getRange(3, 1, 1, 2).setValues([['Chọn nhà để xem chi tiết cả tháng ➜', '']]).setFontWeight('bold');
+  const cell = sum.getRange('C3');
+  if (names.length) cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(names, true).build());
+  cell.setValue(names.indexOf(keep) >= 0 ? keep : '').setBackground('#fff2cc').setFontWeight('bold').setFontSize(12);
+  const t = ['Nhà', 'Số phiếu', 'Số ngày mua', 'Tổng kg', 'Tiền hàng', 'Trả ngay', 'Thu nợ trong tháng'];
+  sum.getRange(5, 1, 1, t.length).setValues([t]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
+  const tr = names.map(function (n) { const c = by[n]; return [n, c.n, Object.keys(c.days).length, round2_(c.kg), c.sales, c.paid, c.coll]; });
+  const tot = tr.reduce(function (a, r) { return [a[0], a[1] + r[1], '', round2_(a[3] + r[3]), a[4] + r[4], a[5] + r[5], a[6] + r[6]]; }, ['TỔNG CỘNG', 0, '', 0, 0, 0, 0]);
+  if (tr.length) sum.getRange(6, 1, tr.length, t.length).setValues(tr);
+  sum.getRange(6 + tr.length, 1, 1, t.length).setValues([tot]).setFontWeight('bold').setBackground('#fbe4e5');
+  sum.getRange(6, 5, tr.length + 1, 3).setNumberFormat('#,##0');
+  // Chi tiết nhà đã chọn (cột I trở đi)
+  sum.getRange('I3').setFormula(fx_(main, '=IF(C3="","",C3&"  ·  Tiền hàng: "&TEXT(SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"<>Thu nợ"),"#,##0")&"  ·  Đã trả (trả ngay + thu nợ): "&TEXT(SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3)-SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ")-SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ"),"#,##0"))'))
+    .setFontWeight('bold').setFontColor('#cf1d24');
+  sum.getRange(5, 9, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
+  sum.getRange('I6').setFormula(fx_(main, '=IF(C3="","← Chọn nhà ở ô C3",IFERROR(FILTER(\'' + MF_ALL + '\'!A2:N,\'' + MF_ALL + '\'!D2:D=C3),"Nhà này không có đơn trong tháng"))'));
+  sum.getRange('R6:T').setNumberFormat('#,##0');
+  sum.setFrozenRows(5);
+  sum.setColumnWidth(1, 160); sum.setColumnWidth(3, 160);
+  [5, 6, 7].forEach(function (c) { sum.setColumnWidth(c, 110); });
+  sum.setColumnWidth(8, 30);
+  try { ss.setActiveSheet(sum); ss.moveActiveSheet(1); } catch (e) { }
+  // bỏ tab trống mặc định
+  ss.getSheets().forEach(function (s) { const n = s.getName(); if (n !== MF_SUM && n !== MF_ALL && !/^\d\d-\d\d$/.test(n) && s.getLastRow() === 0) ss.deleteSheet(s); });
+}
+
+/** Chép đơn hàng sang các file tháng. Chỉ ghi lại ngày nào có thay đổi. force = ghi lại hết. */
+function syncMonths_(force) {
+  const props = PropertiesService.getScriptProperties();
+  MEMO_ = {};
+  const data = monthsData_();
+  const done = [];
+  Object.keys(data).sort().forEach(function (ym) {
+    const m = data[ym];
+    const old = force ? {} : JSON.parse(props.getProperty('mh:' + ym) || '{}');
+    const now = {};
+    Object.keys(m.days).forEach(function (d) { now[d] = hash_(m.days[d]); });
+    const changed = Object.keys(now).filter(function (d) { return now[d] !== old[d]; });
+    const removed = Object.keys(old).filter(function (d) { return d !== '_' && !now[d]; });
+    if (!changed.length && !removed.length && old._) return;
+    const mf = monthFile_(ym);
+    const ss = mf.ss;
+    const redo = (mf.isNew || !JSON.parse(props.getProperty('mh:' + ym) || '{}')._) ? Object.keys(now) : changed;
+    redo.forEach(function (d) { writeDaySheet_(ss, d, m.days[d]); });
+    removed.forEach(function (d) { const s = ss.getSheetByName(d.slice(8, 10) + '-' + d.slice(5, 7)); if (s) ss.deleteSheet(s); });
+    writeMonthSummary_(ss, ym, m);
+    now._ = 1;
+    props.setProperty('mh:' + ym, JSON.stringify(now));
+    done.push(ym);
+  });
+  return done;
+}
+
+/** Menu: ghi lại toàn bộ file đơn hàng tháng. */
+function capNhatFileDonHangThang() {
+  anDuLieuGoc_();
+  const done = syncMonths_(true);
+  try { SpreadsheetApp.getUi().alert('Đã cập nhật file đơn hàng: ' + (done.join(', ') || 'không có gì')); } catch (e) { console.log(done); }
+}
+
+/** Ẩn các tab dữ liệu gốc trong sổ chính (vẫn dùng để tính nợ). */
+function anDuLieuGoc_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  [SHEET.DH, SHEET.CT, SHEET.TN].forEach(function (n) { const s = ss.getSheetByName(n); if (s && !s.isSheetHidden()) s.hideSheet(); });
 }

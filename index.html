@@ -366,7 +366,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxgA_Lck4-EBvYwpk1BoR7LPTlzmD7Rn8pFkUc_HtOFCb5EWaMCVjnL_iF0VdRSwc0s/exec';
-const BUILD = '2026-12-10e';
+const BUILD = '2026-12-10f';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1199,7 +1199,9 @@ function renderDay(d) {
   if (tab === 'gui') h += `<div class="card" style="padding:12px 14px"><b>📄 Hóa đơn tổng hợp ngày</b>
       <div class="mini">Tất cả các nhà trong 1 bảng (khổ A4), mỗi nhà ghi đậm kèm tổng tiền.</div>
       <div class="row" style="align-items:center;margin-top:8px"><input type="date" class="in" id="sumDate" value="${d.date}" style="flex:1">
-      <button class="btn pri" id="sumBtn" style="flex:1.3">🧾 Xuất tổng hợp</button></div></div>`;
+      <button class="btn pri" id="sumBtn" style="flex:1.3">🧾 Xuất tổng hợp</button></div>
+      <button class="btn big" id="driveBtn" style="margin-top:8px">☁️ Lưu hóa đơn ngày này lên Drive</button>
+      <div class="mini" style="margin-top:4px">Hằng ngày app tự lưu lúc 23h30. Bấm nút này nếu cần lưu ngay hoặc lưu lại.</div></div>`;
   if (tab === 'gui' && !bn.length) h += '<div class="empty">Ngày này chưa bán hàng cho nhà nào.</div>';
   if (tab === 'gui' && bn.length) {
     const what = {};
@@ -1225,6 +1227,15 @@ function renderDay(d) {
   const hb = $('#histBtn'); if (hb) hb.onclick = openHistory;
   $$('[data-dtab]').forEach(b => b.onclick = () => { S.dayTab = b.dataset.dtab; renderDay(d); });
   const sbt = $('#sumBtn'); if (sbt) sbt.onclick = () => openDaySummary($('#sumDate').value || d.date);
+  const dbt = $('#driveBtn'); if (dbt) dbt.onclick = async () => {
+    const date = $('#sumDate').value || d.date;
+    dbt.disabled = true; dbt.innerHTML = '<span class="spin"></span> Đang lưu lên Drive…';
+    try {
+      const r = await api('uploadDaily', { date });
+      toast(r.url ? '☁️ Đã lưu hóa đơn tổng hợp ' + fmtDate(date) + ' lên Drive' : 'Ngày ' + fmtDate(date) + ' chưa bán hàng, không có gì để lưu.');
+    } catch (e) { toast('Chưa lưu được: ' + e.message); }
+    dbt.disabled = false; dbt.textContent = '☁️ Lưu hóa đơn ngày này lên Drive';
+  };
   $$('[data-viewhd]').forEach(b => b.onclick = () => sendInvoice('hd', b.dataset.viewhd, d.date, () => renderDay(d)));
   $$('[data-sendhd]').forEach(b => b.onclick = () => quickSend(b.dataset.sendhd, d.date, () => renderDay(d)));
   // Tải sẵn dữ liệu từng nhà để bấm "Gửi" là mở Zalo ngay
