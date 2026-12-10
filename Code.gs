@@ -57,6 +57,7 @@ function onOpen() {
     .addItem('Xóa mặt hàng ở dòng đang chọn', 'xoaMatHang')
     .addItem('Cập nhật bảng giá theo danh sách mặt hàng', 'dongBoBangGia')
     .addItem('Sửa link ghi âm/ảnh và công thức công nợ', 'suaLoiSheet')
+    .addItem('Xuất hóa đơn tổng hợp hôm nay lên Drive', 'xuatTongHopNgay')
     .addToUi();
 }
 
@@ -2068,4 +2069,113 @@ function migrateTwoLists_() {
   });
   props.setProperty('twoLists', '1');
   MEMO_ = {};
+}
+
+/* ================= HÓA ĐƠN TỔNG HỢP NGÀY → PDF lên Drive (tự chạy ~22h) ================= */
+const DAILY_FOLDER_ID = '1h0HTo3lxDrcckgo19-pwxWlsgrUB4boK';   // SỔ BÁN HÀNG HỒNG VÂN / Hóa đơn hàng ngày
+
+function dailyFolder_() {
+  try { const f = DriveApp.getFolderById(DAILY_FOLDER_ID); if (!f.isTrashed()) return f; } catch (e) { }
+  // dự phòng: tạo cạnh file Sheet
+  const parent = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents();
+  return childFolder_(parent.hasNext() ? parent.next() : DriveApp.getRootFolder(), 'Hóa đơn hàng ngày');
+}
+
+/** Gom hàng bán trong ngày theo từng nhà (2 lần mua trong ngày → gộp), chun ghi từng bao. */
+function daySummaryGroups_(date) {
+  const prods = {}; readProducts_().forEach(function (p) { prods[p.name] = p; });
+  const fmt = function (n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); };
+  const fkg = function (n) { return String(round2_(n)).replace('.', ','); };
+  const by = {};
+  orders_().filter(function (o) { return o.date === date && o.status === OK; })
+    .sort(function (a, b) { return (a.createdMs || 0) - (b.createdMs || 0); })
+    .forEach(function (o) {
+      const g = by[o.customer] = by[o.customer] || { name: o.customer, total: 0, lines: [], bagNo: {} };
+      g.total += o.total;
+      (o.lines || []).forEach(function (l) {
+        const p = prods[l.product];
+        const isChun = (p && !p.kgStd) || /^chun/i.test(l.product);
+        if (isChun && l.bags && l.bags.length) {
+          l.bags.forEach(function (kg) {
+            const n = g.bagNo[l.product] = (g.bagNo[l.product] || 0) + 1;
+            g.lines.push({ prod: l.product, name: l.product + ' – bao ' + n, qty: fkg(kg) + ' kg', price: fmt(l.price), amount: Math.round(kg * l.price) });
+          });
+          return;
+        }
+        const kg = l.kg || l.qty, key = l.product + '|' + l.price;
+        const old = g.lines.filter(function (x) { return x.key === key; })[0];
+        if (old) { old.kgN += kg; old.cnt += l.qty; old.amount += Math.round(kg * l.price); }
+        else g.lines.push({ key: key, prod: l.product, product: l.product, unit: l.unit || (p && p.unit) || 'bịch', kgN: kg, cnt: l.qty, hasKg: !!l.kg, price: fmt(l.price), amount: Math.round(kg * l.price) });
+      });
+    });
+  return Object.keys(by).map(function (k) { return by[k]; })
+    .sort(function (a, b) { return a.name.localeCompare(b.name, 'vi'); })
+    .map(function (g) {
+      const ord = {}; g.lines.forEach(function (x, i) { if (!(x.prod in ord)) ord[x.prod] = i; });
+      g.lines = g.lines.map(function (x, i) { return [x, i]; })
+        .sort(function (a, b) { return ord[a[0].prod] - ord[b[0].prod] || a[1] - b[1]; })
+        .map(function (a) {
+          const x = a[0];
+          return x.key ? { name: x.product + (x.cnt && x.kgN !== x.cnt ? ' (' + fkg(x.cnt) + ' ' + x.unit + ')' : ''),
+                           qty: fkg(x.kgN) + (x.hasKg ? ' kg' : ''), price: x.price, amount: x.amount } : x;
+        });
+      g.fmt = fmt;
+      return g;
+    });
+}
+
+function daySummaryHtml_(date, groups) {
+  const fmt = function (n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); };
+  const esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+  const d = date.split('-'), dmy = d[2] + '/' + d[1] + '/' + d[0];
+  const total = groups.reduce(function (a, g) { return a + g.total; }, 0);
+  let rows = '';
+  groups.forEach(function (g, i) {
+    rows += '<tr class="h"><td class="c">' + (i + 1) + '</td><td colspan="3"><b>' + esc(g.name) + '</b></td><td class="r"><b>' + fmt(g.total) + '</b></td></tr>';
+    g.lines.forEach(function (l) {
+      rows += '<tr><td></td><td class="n">' + esc(l.name) + '</td><td class="r">' + esc(l.qty) + '</td><td class="r">' + esc(l.price) + '</td><td class="r">' + fmt(l.amount) + '</td></tr>';
+    });
+  });
+  return '<html><head><meta charset="utf-8"><style>' +
+    '@page{size:A4;margin:12mm 10mm}body{font-family:Arial,Helvetica,sans-serif;color:#14286b;margin:0}' +
+    'h1{font-family:"Times New Roman",serif;color:#cf1d24;text-align:center;font-size:24pt;margin:0 0 2mm}' +
+    '.sub{text-align:center;color:#cf1d24;font-style:italic;font-size:11pt;margin-bottom:4mm}' +
+    'table{width:100%;border-collapse:collapse;font-size:12pt}th,td{border:1.3px solid #cf1d24;padding:5px 8px}' +
+    'th{background:#fbe4e5;color:#cf1d24;font-size:11.5pt}thead{display:table-header-group}tr{page-break-inside:avoid}' +
+    '.h td{background:#fff6e5;color:#000;font-size:13pt}.c{text-align:center}.r{text-align:right;white-space:nowrap}.n{padding-left:16px}' +
+    '.t td{background:#fbe4e5;color:#cf1d24;font-weight:bold;font-size:14pt}' +
+    '</style></head><body><h1>HÓA ĐƠN TỔNG HỢP NGÀY ' + dmy + '</h1><div class="sub">' + groups.length + ' nhà</div>' +
+    '<table><thead><tr><th style="width:7%">STT</th><th>TÊN SẢN PHẨM</th><th style="width:15%">SỐ LƯỢNG</th><th style="width:14%">ĐƠN GIÁ</th><th style="width:19%">THÀNH TIỀN</th></tr></thead><tbody>' +
+    rows + '<tr class="t"><td colspan="4" class="c">TỔNG CỘNG</td><td class="r" style="color:#14286b">' + fmt(total) + '</td></tr></tbody></table></body></html>';
+}
+
+/** Xuất PDF tổng hợp ngày vào Drive (ghi đè bản cũ cùng ngày). date bỏ trống = hôm nay. */
+function xuatTongHopNgay(date) {
+  date = validDate_(typeof date === 'string' ? date : '') || todayStr_();
+  MEMO_ = {};
+  const groups = daySummaryGroups_(date);
+  if (!groups.length) { console.log('Ngày ' + date + ' chưa bán hàng – không xuất.'); return null; }
+  const d = date.split('-');
+  const name = 'Hóa đơn tổng hợp ' + d[2] + '-' + d[1] + '-' + d[0] + '.pdf';
+  const folder = childFolder_(dailyFolder_(), 'Tháng ' + d[1] + '-' + d[0]);
+  const old = folder.getFilesByName(name);
+  while (old.hasNext()) old.next().setTrashed(true);
+  const pdf = Utilities.newBlob(daySummaryHtml_(date, groups), 'text/html', 'x.html').getAs('application/pdf').setName(name);
+  const f = folder.createFile(pdf);
+  console.log('Đã lưu ' + name + ' (' + groups.length + ' nhà)');
+  return f.getUrl();
+}
+
+/**
+ * Hẹn giờ chạy mỗi 30 phút: chỉ xuất khi đã 23h30–23h59 và hôm nay chưa xuất.
+ * (Google không cho đặt đúng phút, nên kiểm tra giờ ở đây.)
+ */
+function tuDongXuatTongHop() {
+  const now = new Date();
+  const hm = Number(Utilities.formatDate(now, TZ, 'H')) * 60 + Number(Utilities.formatDate(now, TZ, 'm'));
+  if (hm < 23 * 60 + 30) return;
+  const today = todayStr_(), props = PropertiesService.getScriptProperties();
+  if (props.getProperty('dailyDone') === today) return;
+  xuatTongHopNgay(today);
+  props.setProperty('dailyDone', today);
 }
