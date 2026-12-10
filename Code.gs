@@ -2297,6 +2297,7 @@ function writeDaySheet_(ss, date, d) {
     sh.getRange(r + 2, 1, pr.length, 6).setValues(pr);
     sh.getRange(r + 2, 4, pr.length, 1).setNumberFormat('#,##0');
   }
+  sh.getRange('A4:A').setNumberFormat('HH:mm');
   sh.setFrozenRows(3);
   [55, 150, 150, 130, 70, 45, 60, 120, 80, 100, 90, 80, 160].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
 }
@@ -2318,6 +2319,8 @@ function writeMonthSummary_(ss, ym, m) {
     all.getRange(2, 1, rows.length, head.length).setValues(rows);
     all.getRange(2, 10, rows.length, 3).setNumberFormat('#,##0');
   }
+  all.getRange('A2:A').setNumberFormat('dd/MM/yyyy');
+  all.getRange('B2:B').setNumberFormat('HH:mm');
   all.getRange(1, 1, Math.max(2, rows.length + 1), head.length).createFilter();
   all.setFrozenRows(1);
   [80, 55, 150, 150, 130, 70, 45, 60, 120, 80, 100, 90, 80, 160].forEach(function (w, i) { all.setColumnWidth(i + 1, w); });
@@ -2354,6 +2357,8 @@ function writeMonthSummary_(ss, ym, m) {
   sum.getRange(5, 9, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
   sum.getRange('I6').setFormula(fx_(main, '=IF(C3="","← Chọn nhà ở ô C3",IFERROR(FILTER(\'' + MF_ALL + '\'!A2:N,\'' + MF_ALL + '\'!D2:D=C3),"Nhà này không có đơn trong tháng"))'));
   sum.getRange('R6:T').setNumberFormat('#,##0');
+  sum.getRange('I6:I').setNumberFormat('dd/MM/yyyy');
+  sum.getRange('J6:J').setNumberFormat('HH:mm');
   sum.setFrozenRows(5);
   sum.setColumnWidth(1, 160); sum.setColumnWidth(3, 160);
   [5, 6, 7].forEach(function (c) { sum.setColumnWidth(c, 110); });
