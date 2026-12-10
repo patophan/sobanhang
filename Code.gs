@@ -891,6 +891,7 @@ function dataVer_() {
 }
 function bumpVer_() {
   try { CacheService.getScriptCache().put('ver', String(Date.now()), 21600); } catch (e) { }
+  try { PropertiesService.getScriptProperties().setProperty('syncDirty', '1'); } catch (e) { }   // file tháng cần cập nhật
   MEMO_ = {};
 }
 /** Lấy từ bộ nhớ tạm của máy chủ (tối đa 10 phút), không có thì tính rồi cất. */
@@ -2175,7 +2176,12 @@ function xuatTongHopNgay(date) {
  * (Google không cho đặt đúng phút, nên kiểm tra giờ ở đây.)
  */
 function tuDongXuatTongHop() {
-  try { syncMonths_(false); } catch (e) { console.log('syncMonths lỗi: ' + e); }
+  const P = PropertiesService.getScriptProperties();
+  // cập nhật file tháng khi có phiếu mới / sửa / thu nợ (hoặc 30 phút một lần cho chắc)
+  const last = Number(P.getProperty('syncAt') || 0);
+  if (P.getProperty('syncDirty') || Date.now() - last > 30 * 60000) {
+    try { syncMonths_(false); P.setProperty('syncAt', String(Date.now())); } catch (e) { console.log('syncMonths lỗi: ' + e); }
+  }
   const now = new Date();
   const hm = Number(Utilities.formatDate(now, TZ, 'H')) * 60 + Number(Utilities.formatDate(now, TZ, 'm'));
   if (hm < 23 * 60 + 30) return;
@@ -2303,7 +2309,7 @@ function writeDaySheet_(ss, date, d) {
 }
 function fmtVnd_(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ'; }
 
-function writeMonthSummary_(ss, ym, m) {
+function writeMonthSummary_(ss, ym, m, bal) {
   const main = SpreadsheetApp.getActiveSpreadsheet();
   const dates = Object.keys(m.days).sort();
   // Tất cả đơn
@@ -2344,25 +2350,26 @@ function writeMonthSummary_(ss, ym, m) {
   const cell = sum.getRange('C3');
   if (names.length) cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(names, true).build());
   cell.setValue(names.indexOf(keep) >= 0 ? keep : '').setBackground('#fff2cc').setFontWeight('bold').setFontSize(12);
-  const t = ['Nhà', 'Số phiếu', 'Số ngày mua', 'Tổng kg', 'Tiền hàng', 'Trả ngay', 'Thu nợ trong tháng'];
+  const t = ['Nhà', 'Số phiếu', 'Số ngày mua', 'Tổng kg', 'Tiền hàng', 'Trả ngay', 'Thu nợ trong tháng', 'CÒN NỢ (đến nay)'];
   sum.getRange(5, 1, 1, t.length).setValues([t]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
-  const tr = names.map(function (n) { const c = by[n]; return [n, c.n, Object.keys(c.days).length, round2_(c.kg), c.sales, c.paid, c.coll]; });
-  const tot = tr.reduce(function (a, r) { return [a[0], a[1] + r[1], '', round2_(a[3] + r[3]), a[4] + r[4], a[5] + r[5], a[6] + r[6]]; }, ['TỔNG CỘNG', 0, '', 0, 0, 0, 0]);
+  const tr = names.map(function (n) { const c = by[n]; return [n, c.n, Object.keys(c.days).length, round2_(c.kg), c.sales, c.paid, c.coll, (bal && bal[n]) || 0]; });
+  const tot = tr.reduce(function (a, r) { return [a[0], a[1] + r[1], '', round2_(a[3] + r[3]), a[4] + r[4], a[5] + r[5], a[6] + r[6], a[7] + r[7]]; }, ['TỔNG CỘNG', 0, '', 0, 0, 0, 0, 0]);
   if (tr.length) sum.getRange(6, 1, tr.length, t.length).setValues(tr);
   sum.getRange(6 + tr.length, 1, 1, t.length).setValues([tot]).setFontWeight('bold').setBackground('#fbe4e5');
-  sum.getRange(6, 5, tr.length + 1, 3).setNumberFormat('#,##0');
+  sum.getRange(6, 5, tr.length + 1, 4).setNumberFormat('#,##0');
+  sum.getRange(5, 8, tr.length + 2, 1).setFontWeight('bold').setFontColor('#c5221f');
   // Chi tiết nhà đã chọn (cột I trở đi)
-  sum.getRange('I3').setFormula(fx_(main, '=IF(C3="","",C3&"  ·  Tiền hàng: "&TEXT(SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"<>Thu nợ"),"#,##0")&"  ·  Đã trả (trả ngay + thu nợ): "&TEXT(SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3)-SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ")-SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ"),"#,##0"))'))
+  sum.getRange('J3').setFormula(fx_(main, '=IF(C3="","",C3&"  ·  Tiền hàng: "&TEXT(SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"<>Thu nợ"),"#,##0")&"  ·  Đã trả (trả ngay + thu nợ): "&TEXT(SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3)-SUMIFS(\'' + MF_ALL + '\'!L:L,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ")-SUMIFS(\'' + MF_ALL + '\'!K:K,\'' + MF_ALL + '\'!D:D,C3,\'' + MF_ALL + '\'!E:E,"Thu nợ"),"#,##0"))'))
     .setFontWeight('bold').setFontColor('#cf1d24');
-  sum.getRange(5, 9, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
-  sum.getRange('I6').setFormula(fx_(main, '=IF(C3="","← Chọn nhà ở ô C3",IFERROR(FILTER(\'' + MF_ALL + '\'!A2:N,\'' + MF_ALL + '\'!D2:D=C3),"Nhà này không có đơn trong tháng"))'));
-  sum.getRange('R6:T').setNumberFormat('#,##0');
-  sum.getRange('I6:I').setNumberFormat('dd/MM/yyyy');
-  sum.getRange('J6:J').setNumberFormat('HH:mm');
+  sum.getRange(5, 10, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#fbe4e5').setFontColor('#cf1d24');
+  sum.getRange('J6').setFormula(fx_(main, '=IF(C3="","← Chọn nhà ở ô C3",IFERROR(FILTER(\'' + MF_ALL + '\'!A2:N,\'' + MF_ALL + '\'!D2:D=C3),"Nhà này không có đơn trong tháng"))'));
+  sum.getRange('S6:U').setNumberFormat('#,##0');
+  sum.getRange('J6:J').setNumberFormat('dd/MM/yyyy');
+  sum.getRange('K6:K').setNumberFormat('HH:mm');
   sum.setFrozenRows(5);
   sum.setColumnWidth(1, 160); sum.setColumnWidth(3, 160);
-  [5, 6, 7].forEach(function (c) { sum.setColumnWidth(c, 110); });
-  sum.setColumnWidth(8, 30);
+  [5, 6, 7, 8].forEach(function (c) { sum.setColumnWidth(c, 115); });
+  sum.setColumnWidth(9, 30);
   try { ss.setActiveSheet(sum); ss.moveActiveSheet(1); } catch (e) { }
   // bỏ tab trống mặc định
   ss.getSheets().forEach(function (s) { const n = s.getName(); if (n !== MF_SUM && n !== MF_ALL && !/^\d\d-\d\d$/.test(n) && s.getLastRow() === 0) ss.deleteSheet(s); });
@@ -2371,24 +2378,28 @@ function writeMonthSummary_(ss, ym, m) {
 /** Chép đơn hàng sang các file tháng. Chỉ ghi lại ngày nào có thay đổi. force = ghi lại hết. */
 function syncMonths_(force) {
   const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('syncDirty');
   MEMO_ = {};
   const data = monthsData_();
+  const bal = {}; debts_().list.forEach(function (c) { bal[c.name] = c.balance; });
   const done = [];
   Object.keys(data).sort().forEach(function (ym) {
     const m = data[ym];
     const old = force ? {} : JSON.parse(props.getProperty('mh:' + ym) || '{}');
     const now = {};
     Object.keys(m.days).forEach(function (d) { now[d] = hash_(m.days[d]); });
+    const custs = {}; Object.keys(m.days).forEach(function (d) { m.days[d].orders.concat(m.days[d].pays).forEach(function (x) { custs[x.customer] = bal[x.customer] || 0; }); });
+    const bh = hash_(custs);
     const changed = Object.keys(now).filter(function (d) { return now[d] !== old[d]; });
-    const removed = Object.keys(old).filter(function (d) { return d !== '_' && !now[d]; });
-    if (!changed.length && !removed.length && old._) return;
+    const removed = Object.keys(old).filter(function (d) { return d.charAt(0) !== '_' && !now[d]; });
+    if (!changed.length && !removed.length && old._ && old._b === bh) return;
     const mf = monthFile_(ym);
     const ss = mf.ss;
     const redo = (mf.isNew || !JSON.parse(props.getProperty('mh:' + ym) || '{}')._) ? Object.keys(now) : changed;
     redo.forEach(function (d) { writeDaySheet_(ss, d, m.days[d]); });
     removed.forEach(function (d) { const s = ss.getSheetByName(d.slice(8, 10) + '-' + d.slice(5, 7)); if (s) ss.deleteSheet(s); });
-    writeMonthSummary_(ss, ym, m);
-    now._ = 1;
+    writeMonthSummary_(ss, ym, m, bal);
+    now._ = 1; now._b = bh;
     props.setProperty('mh:' + ym, JSON.stringify(now));
     done.push(ym);
   });
